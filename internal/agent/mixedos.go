@@ -70,7 +70,7 @@ const (
 	scratchDirName = "fpcheck"
 
 	// linuxRecommended is the product recommendation (D38).
-	linuxRecommended = "Tip: Linux is the recommended system for database nodes. macOS and Windows are supported too."
+	linuxRecommended = "Tip: Linux is the recommended system for data computers. macOS and Windows work too."
 )
 
 // platformOS is the operating system recorded in the platform record.
@@ -151,14 +151,14 @@ func (a *Agent) platformFrom(fp pg.Fingerprint, pr pg.ProbeResult) cluster.Platf
 // joinPlatform measures a joining data node on a scratch database (it has
 // no data yet), so the leader compares it before anything is copied.
 func (a *Agent) joinPlatform(ctx context.Context) (cluster.Platform, error) {
-	a.say("Checking this machine's database programs (a minute at most)…")
+	a.say("Checking this computer's database programs (a minute at most)…")
 	cctx, cancel := context.WithTimeout(ctx, guardStepTimeout)
 	defer cancel()
 	fp, pr, err := pg.ScratchCheck(cctx, pg.ScratchOptions{
 		Install: a.inst, Guard: a.guard, Dir: filepath.Join(a.node.StateDir, scratchDirName), Logger: a.log,
 	})
 	if err != nil {
-		return cluster.Platform{}, fmt.Errorf("could not check this machine's database programs: %w", err)
+		return cluster.Platform{}, fmt.Errorf("could not check this computer's database programs: %w", err)
 	}
 	p := a.platformFrom(fp, pr)
 	a.log.Info("measured on a scratch database", "fingerprint", p.Fingerprint, "probe", p.ProbeDigest)
@@ -226,7 +226,7 @@ func (a *Agent) guardNow(ctx context.Context) error {
 		return errors.New("a witness has no database to check")
 	}
 	if srv, _ := a.currentPG(); srv == nil {
-		return errors.New("this node's database is not running")
+		return errors.New("this computer's database is not running")
 	}
 	if err := a.guardStep(ctx, true); err != nil {
 		return err
@@ -400,7 +400,7 @@ func (a *Agent) refreshPlatform(ctx context.Context, st cluster.State, role stri
 	default:
 		return err
 	}
-	why := "This machine's database programs or behaviour changed since it joined (an operating-system or program update?), and it no longer matches"
+	why := "This computer's database programs or behaviour changed since it joined (an operating-system or program update?), and it no longer matches"
 	others := unlikeData(st, self, live)
 	var names []string
 	for _, o := range others {
@@ -409,7 +409,7 @@ func (a *Agent) refreshPlatform(ctx context.Context, st cluster.State, role stri
 	if len(names) > 0 {
 		why += " " + strings.Join(names, ", ")
 	} else {
-		why += " the other data nodes"
+		why += " the other data computers"
 	}
 	why += "."
 	if len(others) > 0 && others[0].Platform.FingerprintText != "" {
@@ -420,7 +420,7 @@ func (a *Agent) refreshPlatform(ctx context.Context, st cluster.State, role stri
 		}
 	}
 	if role == "primary" && st.Settings.MixedOS {
-		why += " As the main node it refuses writes (reads still work) and hands over to a healthy copy if there is one."
+		why += " As the main computer it refuses writes (reads still work) and hands over to a healthy copy if there is one."
 	}
 	a.log.Warn("mixed systems: drift", "why", why, "err", err)
 	a.setDrift(why)
@@ -429,7 +429,7 @@ func (a *Agent) refreshPlatform(ctx context.Context, st cluster.State, role stri
 		// this machine no longer matches. Stopped under the Postgres lock;
 		// the loop's start paths then refuse (mixedFollowBlocked).
 		a.say("%s", why)
-		a.say("This copy stops following the main node to keep the data safe. Fix: undo the update, or take this node out (`%s remove %s`) and join it again.", brand.Command, a.name)
+		a.say("This copy stops following the main computer to keep the data safe. Fix: undo the update, or take this computer out (`%s remove %s`) and join it again.", brand.Command, a.name)
 		unlock, err := a.lockPG(ctx)
 		if err != nil {
 			return nil
@@ -581,7 +581,7 @@ func (a *Agent) mixedJoinCheck(ctx context.Context, joiner cluster.Member) error
 		joiner.Platform.Fingerprint == p.Platform.Fingerprint && joiner.Platform.ProbeDigest == p.Platform.ProbeDigest {
 		var pr prepareResp
 		if err := a.call(ctx, p.ID, "mixed_prepare", nil, &pr); err != nil {
-			return fmt.Errorf("the main node %s could not get ready for a machine of another kind: %w", p.Name, err)
+			return fmt.Errorf("the main computer %s could not get ready for a computer of another kind: %w", p.Name, err)
 		}
 		if pr.Blocked != "" {
 			return &cluster.Error{Code: cluster.ErrMixedBlocked.Code, Msg: cluster.ErrMixedBlocked.Msg + ": " + pr.Blocked}
@@ -620,9 +620,9 @@ func (a *Agent) mixedJoinCheck(ctx context.Context, joiner cluster.Member) error
 		return nil
 	}
 	if len(errs) == 0 {
-		return errors.New("no data node can check the database right now")
+		return errors.New("no data computer can check the database right now")
 	}
-	return fmt.Errorf("no data node could check the database right now: %w", errors.Join(errs...))
+	return fmt.Errorf("no data computer could check the database right now: %w", errors.Join(errs...))
 }
 
 // mixedFollowBlocked says why this node must not become (or start as) a
@@ -633,11 +633,11 @@ func (a *Agent) mixedFollowBlocked(st cluster.State) string {
 		return ""
 	}
 	if d := a.mixed.getDrift(); d != "" {
-		return d + " It does not copy the main node (" + a.primaryName(st) + ", another kind of machine) until that is fixed."
+		return d + " It does not copy the main computer (" + a.primaryName(st) + ", another kind of computer) until that is fixed."
 	}
 	me, p := st.Members[a.cn.ID()].Platform, st.Members[st.PrimaryID].Platform
 	if !st.Settings.MixedOS || !me.Measured() || !p.Measured() || me.Fingerprint != p.Fingerprint || me.ProbeDigest != p.ProbeDigest {
-		return fmt.Sprintf("This machine (%s) does not match the main node %s (%s), so it does not copy its data.",
+		return fmt.Sprintf("This computer (%s) does not match the main computer %s (%s), so it does not copy its data.",
 			systemName(me), a.primaryName(st), systemName(p))
 	}
 	return ""
@@ -654,7 +654,7 @@ func crossSystemSwitchBlocked(st cluster.State, target cluster.Member) string {
 	}
 	tp, pp := target.Platform, p.Platform
 	if !st.Settings.MixedOS || !tp.Measured() || !pp.Measured() || tp.Fingerprint != pp.Fingerprint || tp.ProbeDigest != pp.ProbeDigest {
-		return fmt.Sprintf("%s (%s) does not match the main node %s (%s), so it cannot become the main node.",
+		return fmt.Sprintf("%s (%s) does not match the main computer %s (%s), so it cannot become the main computer.",
 			target.Name, systemName(tp), p.Name, systemName(pp))
 	}
 	for _, m := range st.DataMembers() {
@@ -665,7 +665,7 @@ func crossSystemSwitchBlocked(st cluster.State, target cluster.Member) string {
 			continue
 		}
 		if g.Blocked() {
-			return fmt.Sprintf("%s cannot become the main node: it is a different kind of machine than %s, and %s reports a problem with sharing the data between kinds of machines (see `%s status`).",
+			return fmt.Sprintf("%s cannot become the main computer: it is a different kind of computer than %s, and %s reports a problem with sharing the data between kinds of computers (see `%s status`).",
 				target.Name, p.Name, m.Name, brand.Command)
 		}
 	}
@@ -700,7 +700,7 @@ func mixedWarnings(st cluster.State) []string {
 		case g.VerifyDamaged:
 			out = append(out, fmt.Sprintf("%s: the integrity check found damage: %s", m.Name, strings.Join(g.Findings, "; ")))
 		case g.AuditBlocking && (mixed || st.Settings.MixedOS):
-			out = append(out, fmt.Sprintf("%s: the database uses something that cannot be shared between kinds of machines, so no other kind of machine can join or take over (by a switch or a failover): %s", m.Name, strings.Join(g.Findings, "; ")))
+			out = append(out, fmt.Sprintf("%s: the database uses something that cannot be shared between kinds of computers, so no other kind of computer can join or take over (by a switch or a failover): %s", m.Name, strings.Join(g.Findings, "; ")))
 		}
 	}
 	return out
@@ -722,8 +722,8 @@ func hasMixedFields(st cluster.State) bool {
 // haltedMessage is what a node says when its state machine stopped on an
 // entry it cannot read (its program is older than the cluster's).
 func haltedMessage(err error) string {
-	return fmt.Sprintf("This node's %s is older than the rest of the cluster: it cannot read the cluster's latest changes, so it stopped its database and exits to stay safe. "+
-		"Update %s on this machine to the version the other nodes run, then start it again. (%v)", brand.Command, brand.Command, err)
+	return fmt.Sprintf("This computer's %s is older than on the other computers: it cannot read their latest changes, so it stopped its database and exits to stay safe. "+
+		"Update %s on this computer to the version the others run, then start it again. (%v)", brand.Command, brand.Command, err)
 }
 
 // retireDrifted takes a drifted copy out of failover (rule 1 with rules

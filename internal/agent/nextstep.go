@@ -24,7 +24,7 @@ func NextStep(err error, dataDir string) string {
 	if err == nil {
 		return ""
 	}
-	where := "this node's data folder"
+	where := "this computer's data folder"
 	if dataDir != "" {
 		where = dataDir
 	}
@@ -104,9 +104,9 @@ func classifyStartError(err error, dataDir string) (startFailure, bool) {
 		return startFailure{true, fmt.Sprintf("The database in %s was made by a different PostgreSQL version (%s), so this program cannot open it. Use the %s version that made it, or start over in a new folder with --data-dir.",
 			dataDir, firstPGError(s), brand.Command)}, true
 	case diskFull(err):
-		return startFailure{false, fmt.Sprintf("The disk that holds %s is full. Free some space; the node keeps trying and starts by itself once there is room.", dataDir)}, true
+		return startFailure{false, fmt.Sprintf("The disk that holds %s is full. Free some space; it keeps trying and starts by itself once there is room.", dataDir)}, true
 	case has("could not bind", "address already in use"):
-		return startFailure{false, fmt.Sprintf("PostgreSQL's port on 127.0.0.1 is taken by another program. Stop that program, or run `%s up --data-dir %s --pg-port N` with a free port; the node keeps trying meanwhile.", brand.Command, quoteArg(dataDir))}, true
+		return startFailure{false, fmt.Sprintf("PostgreSQL's port on 127.0.0.1 is taken by another program. Stop that program, or run `%s up --data-dir %s --pg-port N` with a free port; it keeps trying meanwhile.", brand.Command, quoteArg(dataDir))}, true
 	}
 	return startFailure{}, false
 }

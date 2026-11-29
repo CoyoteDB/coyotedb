@@ -31,7 +31,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Program = 'coyote'
 $InstallDir = Join-Path $env:ProgramFiles 'CoyoteDB'
-$NextStep = "Next: run 'coyote up' to start a new cluster on this machine, or 'coyote join <invite code>' to join one you already have (open a new PowerShell window first so PATH is updated)."
+$NextStep = "Next: run 'coyote up' to start a new database on this computer, or 'coyote join' to add this computer to one you already have (it asks for the invite code). Open a new PowerShell window first so PATH is updated."
 
 function Fail([string]$Message) {
     Write-Host "Error: $Message" -ForegroundColor Red

@@ -20,7 +20,7 @@ test('address_gone: banner, details, copy for an agent, Use the new address', as
 
   const banner = page.locator('.problems .problem[data-code="address_gone"]');
   await expect(banner).toContainText(SUMMARY);
-  await expect(banner).toContainText('The cluster still records 192.168.1.20');
+  await expect(banner).toContainText('The others still use 192.168.1.20');
   // The long form is opt-in.
   await expect(banner.getByText('What CoyoteDB saw')).toHaveCount(0);
   // Not said twice: the same sentence is not repeated under the technical details.

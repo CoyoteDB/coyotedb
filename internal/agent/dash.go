@@ -109,7 +109,7 @@ func (d *dashServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"/setup/create", d.apiAlreadySetUp)
 	mux.HandleFunc("POST "+p+"/setup/join", d.apiAlreadySetUp)
 	mux.HandleFunc("POST "+p+"/setup/reset", func(w http.ResponseWriter, r *http.Request) {
-		writeErr(w, http.StatusConflict, "not_failed", "this computer is a working member of a cluster; there is nothing to start over", nil)
+		writeErr(w, http.StatusConflict, "not_failed", "this computer is a working part of a database; there is nothing to start over", nil)
 	})
 	mux.HandleFunc("GET "+p+"/status", func(w http.ResponseWriter, r *http.Request) {
 		control.WriteJSON(w, http.StatusOK, d.status(r.Context(), 0))
@@ -121,7 +121,7 @@ func (d *dashServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+p+"/invites/{id}", d.apiCancelInvite)
 	mux.HandleFunc("PATCH "+p+"/members/{node}", d.notYet("Renaming a computer is not available yet."))
 	mux.HandleFunc("POST "+p+"/switch", d.apiSwitch)
-	mux.HandleFunc("POST "+p+"/promote", d.notYet("Making a computer the main node by force is not available yet."))
+	mux.HandleFunc("POST "+p+"/promote", d.notYet("Making a computer the main computer by force is not available yet."))
 	mux.HandleFunc("GET "+p+"/settings", func(w http.ResponseWriter, r *http.Request) {
 		control.WriteJSON(w, http.StatusOK, dashSettings(d.a.cn.State().Settings))
 	})
@@ -130,7 +130,8 @@ func (d *dashServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+p+"/node", d.apiSetNode)
 	mux.HandleFunc("GET "+p+"/connection", d.apiConnection)
 	mux.HandleFunc("POST "+p+"/connection/reveal", d.apiReveal)
-	d.backupRoutes(mux, p) // backup_api.go (D63)
+	d.backupRoutes(mux, p)  // backup_api.go (D63)
+	d.migrateRoutes(mux, p) // migrate_api.go (D72)
 	for _, route := range []string{"GET /agents", "POST /agents/keys", "DELETE /agents/keys/{id}"} {
 		m, path, _ := strings.Cut(route, " ")
 		mux.HandleFunc(m+" "+p+path, d.notYetM7("Coding agent access arrives in a later version."))
@@ -305,7 +306,11 @@ func dashFeatures() map[string]bool {
 		"app_password":     true,
 		"set_address":      true,
 		"backups":          true, // D63; page rebuilt for this API (D65)
-		"agents":           false,
+		"migrate":          true, // "Move a database in" (D72)
+		// The agent kit (D71): `coyote mcp` and `coyote agent-setup` are in
+		// this build, so the dashboard's Coding agents page shows them. The
+		// /v1/agents* key routes of the old plan stay 501 (API.md §14).
+		"agents": true,
 	}
 }
 
@@ -360,7 +365,7 @@ func (d *dashServer) setupView() SetupView {
 }
 
 func (d *dashServer) apiAlreadySetUp(w http.ResponseWriter, r *http.Request) {
-	writeErr(w, http.StatusConflict, "already_set_up", "this computer is already part of a cluster", nil)
+	writeErr(w, http.StatusConflict, "already_set_up", "this computer is already set up", nil)
 }
 
 // AddressesView is GET /v1/addresses.
@@ -618,7 +623,7 @@ func (d *dashServer) apiSetSettings(w http.ResponseWriter, r *http.Request) {
 	var req SetSettingsRequest
 	if json.Unmarshal(b, &req) == nil {
 		if _, ok := req.Set["cluster_name"]; ok {
-			writeErr(w, http.StatusNotImplemented, "not_yet_available", "Naming the cluster is not available yet.", nil)
+			writeErr(w, http.StatusNotImplemented, "not_yet_available", "Naming the database is not available yet.", nil)
 			return
 		}
 	}
@@ -717,6 +722,16 @@ type ConnectionView struct {
 	CAPEM   string `json:"ca_pem,omitempty"`
 	Pending bool   `json:"pending,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// ConnectTimeout (seconds) and TCPUserTimeout (milliseconds) are the
+	// timeouts of the agent's own URL (AppURL, D75), so the page's
+	// strings match `coyote conninfo`.
+	ConnectTimeout int   `json:"connect_timeout"`
+	TCPUserTimeout int64 `json:"tcp_user_timeout"`
+}
+
+// connTimeouts are AppURL's connect_timeout (s) and tcp_user_timeout (ms).
+func connTimeouts(lease time.Duration) (int, int64) {
+	return appConnectTimeout(lease), AppTCPUserTimeout.Milliseconds()
 }
 
 func (d *dashServer) apiConnection(w http.ResponseWriter, r *http.Request) {
@@ -728,6 +743,7 @@ func (d *dashServer) connectionView(ctx context.Context) ConnectionView {
 	st := a.cn.State()
 	ci := a.connInfo()
 	v := ConnectionView{Database: pg.AppDatabase, User: pg.AppUser, SSLMode: "verify-full", CAFile: ci.CAFile, Pending: ci.Pending, Note: ci.Note}
+	v.ConnectTimeout, v.TCPUserTimeout = connTimeouts(st.Settings.LeaseDuration)
 	if len(st.CA.CertDER) > 0 {
 		v.CAPEM = string(pemCert(st.CA.CertDER))
 	}
@@ -777,7 +793,7 @@ func (d *dashServer) apiReveal(w http.ResponseWriter, r *http.Request) {
 	}
 	ci := d.a.connInfo()
 	if ci.Pending {
-		writeErr(w, http.StatusConflict, "not_ready", "the application role is not set up yet; it is created once the main node is running", nil)
+		writeErr(w, http.StatusConflict, "not_ready", "the app's user is not set up yet; it is made once the main computer is running", nil)
 		return
 	}
 	d.a.log.Info("connection password revealed in the dashboard")

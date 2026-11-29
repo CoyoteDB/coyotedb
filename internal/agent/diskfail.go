@@ -23,17 +23,17 @@ func storageMessage(err error, clusterDir string) string {
 	if errors.As(err, &pe) && pe.Path != "" {
 		dir, cause = filepath.Dir(pe.Path), pe.Err.Error()
 	}
-	const stopped = "This node stopped to keep the data safe; the other nodes take over if there are enough of them. "
+	const stopped = "This computer stopped to keep the data safe; the other computers take over if there are enough of them. "
 	switch {
 	case readOnlyFS(err):
 		return fmt.Sprintf("This computer's disk stopped accepting writes (%s: read-only file system). "+stopped+
-			"Fix the disk, then start this node again.", dir)
+			"Fix the disk, then start this computer again.", dir)
 	case diskFull(err):
-		return fmt.Sprintf("The disk that holds %s is full, so this node could not save its cluster records. "+stopped+
-			"Free some space on it, then start this node again.", dir)
+		return fmt.Sprintf("The disk that holds %s is full, so this computer could not save its records. "+stopped+
+			"Free some space on it, then start this computer again.", dir)
 	}
 	return fmt.Sprintf("This computer's disk refused a write in %s (%s). "+stopped+
-		"Check the disk, then start this node again.", dir, cause)
+		"Check the disk, then start this computer again.", dir, cause)
 }
 
 // readOnlyFS: the file system refuses all writes (mounted or turned

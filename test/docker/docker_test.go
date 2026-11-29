@@ -158,6 +158,9 @@ type node struct {
 	witness     bool
 	clusterPort int
 	clientPort  int
+	// ctlPort, when set, is the control port (setup page and control
+	// panel), published on 127.0.0.1 only as docker/README.md says.
+	ctlPort int
 }
 
 func (n node) container() string { return prefix + n.name }
@@ -272,6 +275,9 @@ func (r *rig) startWith(img string, n node, mode, code string) {
 	if !n.witness {
 		args = append(args, "-p", fmt.Sprintf("%s:%d:%d", r.bind, n.clientPort, n.clientPort))
 	}
+	if n.ctlPort != 0 {
+		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:%d", n.ctlPort, n.ctlPort))
+	}
 	args = append(args, img, mode)
 	if code != "" {
 		args = append(args, code)
@@ -281,6 +287,9 @@ func (r *rig) startWith(img string, n node, mode, code string) {
 		"--advertise", fmt.Sprintf("host.docker.internal:%d", n.clusterPort))
 	if !n.witness {
 		args = append(args, "--client-port", strconv.Itoa(n.clientPort))
+	}
+	if n.ctlPort != 0 {
+		args = append(args, "--control-port", strconv.Itoa(n.ctlPort))
 	}
 	dockerT(r.t, 2*time.Minute, args...)
 }

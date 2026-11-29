@@ -13,6 +13,7 @@ import { Agents } from './screens/Agents';
 import { Backups } from './screens/Backups';
 import { Connect } from './screens/Connect';
 import { Home } from './screens/Home';
+import { MoveIn } from './screens/MoveIn';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
 import { LeftPage, LoadingPage, SignInPage, UnreachablePage } from './screens/States';
@@ -29,6 +30,8 @@ const NAV: { href: string; label: string; soon?: boolean }[] = [
   { href: '/settings', label: 'Computers & settings' },
 ];
 const NAV_BACKUPS = { href: '/backups', label: 'Backups' };
+const NAV_MIGRATE = { href: '/move-in', label: 'Move a database in' };
+const NAV_AGENTS = { href: '/agents', label: 'Coding agents' };
 const NAV_LATER: { href: string; label: string }[] = [
   { href: '/backups', label: 'Backups' },
   { href: '/agents', label: 'Coding agents' },
@@ -74,6 +77,8 @@ function Route({ path }: { path: string }) {
       return <Settings />;
     case '/backups':
       return <Backups />;
+    case '/move-in':
+      return <MoveIn />;
     case '/agents':
       return <Agents />;
     default:
@@ -97,8 +102,14 @@ function Shell() {
   const summary = useMemo(() => (status ? summarize(status) : null), [status]);
   const backupsOn = hasFeature(version, 'backups');
   // Backups sits with the main pages once this agent serves them.
-  const nav = backupsOn ? [...NAV.slice(0, 3), NAV_BACKUPS, ...NAV.slice(3)] : NAV;
-  const later = backupsOn ? NAV_LATER.filter((n) => n.href !== '/backups') : NAV_LATER;
+  const main = backupsOn ? [...NAV.slice(0, 3), NAV_BACKUPS, ...NAV.slice(3)] : NAV;
+  // Moving a database in sits right after "Connect your app" once served (§13a).
+  const withMigrate = hasFeature(version, 'migrate') ? [...main.slice(0, 3), NAV_MIGRATE, ...main.slice(3)] : main;
+  const agentsOn = hasFeature(version, 'agents');
+  // Coding agents sits after "Move a database in" once this build has the agent kit (D71).
+  const at = withMigrate.includes(NAV_MIGRATE) ? withMigrate.indexOf(NAV_MIGRATE) + 1 : 3;
+  const nav = agentsOn ? [...withMigrate.slice(0, at), NAV_AGENTS, ...withMigrate.slice(at)] : withMigrate;
+  const later = NAV_LATER.filter((n) => !(n.href === '/backups' && backupsOn) && !(n.href === '/agents' && agentsOn));
 
   useEffect(() => setMenu(false), [path]);
   useEffect(() => {
@@ -152,17 +163,21 @@ function Shell() {
               </li>
             ))}
           </ul>
-          <div class="group-label label">Coming later</div>
-          <ul>
-            {later.map((n) => (
-              <li key={n.href}>
-                <a class="navlink" href={n.href} onClick={linkClick} aria-current={path === n.href ? 'page' : undefined}>
-                  {n.label}
-                  <span class="soon">Later</span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          {later.length > 0 && (
+            <>
+              <div class="group-label label">Coming later</div>
+              <ul>
+                {later.map((n) => (
+                  <li key={n.href}>
+                    <a class="navlink" href={n.href} onClick={linkClick} aria-current={path === n.href ? 'page' : undefined}>
+                      {n.label}
+                      <span class="soon">Later</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <div class="navfoot">
             <button type="button" class="linkish" onClick={() => void signOut().then(() => navigate('/', true))}>
               Sign out

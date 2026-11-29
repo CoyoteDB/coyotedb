@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 
-	"coyotedb.com/coyote/internal/brand"
 	"coyotedb.com/coyote/internal/cluster"
 	"coyotedb.com/coyote/internal/pg"
 	"coyotedb.com/coyote/internal/proxy"
@@ -94,7 +94,7 @@ type healthVerifier struct{ cn *cluster.Node }
 func (h healthVerifier) InRecovery(ctx context.Context, conn net.Conn) (bool, error) {
 	s := h.cn.State().PGSecrets
 	if s == nil {
-		return false, errors.New("the cluster has no database passwords yet")
+		return false, errors.New("there are no database passwords yet")
 	}
 	v := proxy.PGVerifier{User: pg.HealthUser, Password: pg.HealthPassword(s.Superuser)}
 	return v.InRecovery(ctx, conn)
@@ -106,7 +106,7 @@ func (a *Agent) dialPG(ctx context.Context, id string) (net.Conn, error) {
 	if id == a.cn.ID() {
 		addr := a.localPGAddr()
 		if addr == "" {
-			return nil, errors.New("postgres is not running on this node")
+			return nil, errors.New("PostgreSQL is not running on this computer")
 		}
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", addr)
@@ -139,7 +139,7 @@ func (a *Agent) startProxy(ctx context.Context, ln net.Listener) error {
 	})
 	if err != nil {
 		if addrInUse(err) {
-			return &ExitError{Code: 1, Msg: portInUseMessage(a.clientPort)}
+			return &ExitError{Code: 1, Msg: portInUseMessage(a.clientPort, a.ownPorts()...)}
 		}
 		return fmt.Errorf("open the client port: %w", err)
 	}
@@ -162,22 +162,52 @@ func (a *Agent) stopProxy() {
 }
 
 // portInUseMessage explains a busy client port and offers the next free
-// one.
-func portInUseMessage(port int) string {
-	msg := fmt.Sprintf("Port %d is already in use on this machine (often another PostgreSQL). Clients connect to %s on this port, so it must be free.", port, brand.Product)
-	if next := nextFreePort(port+1, 50); next > 0 {
-		msg += fmt.Sprintf("\nTo use the next free port instead, start again with: --client-port %d", next)
+// one (one form with the other port messages, portMsg). skip: ports this
+// node itself is about to use (its PostgreSQL, control and cluster ports),
+// never offered.
+func portInUseMessage(port int, skip ...int) string {
+	msg := fmt.Sprintf("Port %d, where apps connect, is already in use by another program on this computer (often another PostgreSQL). Nothing was changed.", port)
+	if next := nextFreePort(port+1, 50, skip); next > 0 {
+		return msg + fmt.Sprintf(" Start again with --client-port %d (a free port), or stop the other program.", next)
 	}
-	return msg
+	return msg + " Stop the other program, or start again with --client-port N and a free port."
 }
 
-func nextFreePort(from, tries int) int {
+// ownPorts are the other ports this node binds (never offered as free).
+func (a *Agent) ownPorts() []int {
+	ports := []int{a.pgPort, a.ctlPort}
+	if a.st != nil {
+		ports = append(ports, a.st.get().TunnelPort)
+	}
+	if _, p, err := net.SplitHostPort(a.listen); err == nil {
+		if n, err := strconv.Atoi(p); err == nil {
+			ports = append(ports, n)
+		}
+	}
+	return ports
+}
+
+// nextFreePort is the first port from `from` that is free both on
+// 127.0.0.1 and on every address (audit B2: on macOS a wildcard bind
+// succeeds while another program holds 127.0.0.1:N, which is where
+// PostgreSQL listens by default), and not in skip.
+func nextFreePort(from, tries int, skip []int) int {
 	for p := from; p < from+tries && p <= 65535; p++ {
-		ln, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(p)))
-		if err == nil {
-			ln.Close()
+		if slices.Contains(skip, p) {
+			continue
+		}
+		if portFree(net.JoinHostPort("127.0.0.1", strconv.Itoa(p))) && portFree(net.JoinHostPort("", strconv.Itoa(p))) {
 			return p
 		}
 	}
 	return 0
+}
+
+func portFree(addr string) bool {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
 }

@@ -15,42 +15,59 @@ import (
 // on. The full error goes to the log.
 func friendlyJoinError(err error) string {
 	switch {
-	case errors.Is(err, invite.ErrNotInvite), errors.Is(err, invite.ErrCorrupt), errors.Is(err, invite.ErrVersion):
-		return "That invite code does not work: " + baseMessage(err) + "."
-	case errors.Is(err, invite.ErrExpired), errors.Is(err, cluster.ErrSecretExpired):
-		return fmt.Sprintf("That invite code has expired. On a machine that is already in the cluster, run `%s invite` and use the new code.", brand.Command)
+	case errors.Is(err, invite.ErrNotInvite), errors.Is(err, invite.ErrCorrupt), errors.Is(err, invite.ErrVersion), errors.Is(err, invite.ErrExpired):
+		return InviteCodeProblem(err)
+	case errors.Is(err, cluster.ErrSecretExpired):
+		return InviteCodeProblem(invite.ErrExpired)
 	case errors.Is(err, cluster.ErrSecretUsed):
-		return fmt.Sprintf("That invite code was already used by another machine. Each code works once: run `%s invite` on a machine in the cluster for a new one.", brand.Command)
+		return fmt.Sprintf("That invite code was already used by another computer. Each code works once: run `%s invite` on a computer that is already in the database for a new one.", brand.Command)
 	case errors.Is(err, cluster.ErrSecretUnknown):
-		return fmt.Sprintf("The cluster does not recognise that invite code (it may have been cancelled). Run `%s invite` on a machine in the cluster for a new one.", brand.Command)
+		return fmt.Sprintf("The database does not know that invite code (it may have been cancelled). Run `%s invite` on a computer that is already in the database for a new one.", brand.Command)
 	case errors.Is(err, cluster.ErrJoinerTooOld):
 		return upperFirst(clusterDetail(err)) + "."
 	case errors.Is(err, cluster.ErrMixedOff):
-		return fmt.Sprintf("This machine is a different kind of computer (operating system or processor) than the cluster's data nodes (%s). "+
+		return fmt.Sprintf("This computer is a different kind of computer (operating system or processor) than the other data computers (%s). "+
 			"Mixing kinds of computers is new and off unless you ask for it: run the same command again with --allow-mixed-os. "+
-			"The cluster then checks that this machine reads and writes the data exactly like the others, and refuses it if not. "+
-			"It can always help the cluster as a witness (a voter that keeps no data): `%s witness` with an invite code. %s",
+			"The others then check that this computer reads and writes the data exactly like them, and refuse it if not. "+
+			"It can always help as a witness (it holds no data; it only helps the others agree): `%s witness` with an invite code. %s",
 			clusterDetail(err), brand.Command, linuxRecommended)
 	case errors.Is(err, cluster.ErrMixedBlocked):
-		return fmt.Sprintf("The cluster cannot take a different kind of computer right now: %s. "+
-			"Fix that first (see `%s status` on a machine in the cluster), then run the same command again.", clusterDetail(err), brand.Command)
+		return fmt.Sprintf("The database cannot take a different kind of computer right now: %s. "+
+			"Fix that first (see `%s status` on a computer that is already in it), then run the same command again.", clusterDetail(err), brand.Command)
 	case errors.Is(err, cluster.ErrMixedNotReady):
-		return fmt.Sprintf("The cluster could not check this machine yet: %s. Progress is saved: wait a minute and run the same command again.", clusterDetail(err))
+		return fmt.Sprintf("The others could not check this computer yet: %s. Progress is saved: wait a minute and run the same command again.", clusterDetail(err))
 	case errors.Is(err, cluster.ErrPlatformMismatch):
-		return fmt.Sprintf("This machine cannot hold a copy of the data: %s. "+
-			"Copies need database programs that store and compare data exactly like the other data nodes'. "+
-			"It can still help the cluster as a witness (a voter that keeps no data): `%s witness` with an invite code.", clusterDetail(err), brand.Command)
+		return fmt.Sprintf("This computer cannot hold a copy of the data: %s. "+
+			"Copies need database programs that store and compare data exactly like the other data computers'. "+
+			"It can still help as a witness (it holds no data; it only helps the others agree): `%s witness` with an invite code.", clusterDetail(err), brand.Command)
 	case errors.Is(err, cluster.ErrDuplicateName):
-		return "Another node in the cluster already has this name. Choose a different one with --name."
+		return "Another computer in the database already has this name. Choose a different one with --name."
 	case errors.Is(err, pki.ErrFingerprint):
-		return "The machine that answered is not the cluster this invite was made for, so nothing was sent to it. Check the address, or create a new invite."
+		return "The computer that answered is not part of the database this invite code was made for, so nothing was sent to it. Check the address, or make a new invite code."
 	}
 	var ce *cluster.Error
 	if errors.As(err, &ce) {
-		return fmt.Sprintf("The cluster did not let this machine join: %s. Fix that and run the same command again; the details are in this node's log.", clusterDetail(err))
+		return fmt.Sprintf("The database did not let this computer join: %s. Fix that and run the same command again; the details are in this computer's log.", clusterDetail(err))
 	}
-	return fmt.Sprintf("Could not reach the cluster. Is the machine that made the invite running and reachable from here? "+
+	return fmt.Sprintf("Could not reach the database. Is the computer that made the invite code running and reachable from here? "+
 		"Progress is saved: run the same command again to continue. (%v)", err)
+}
+
+// InviteCodeProblem is a bad invite code in one sentence with its next
+// step (the CLI checks a code before anything else; a join says the same).
+func InviteCodeProblem(err error) string {
+	again := fmt.Sprintf("Copy the whole code again from the computer that made it (`%s invite`, or Add a computer in the control panel).", brand.Command)
+	switch {
+	case errors.Is(err, invite.ErrNotInvite):
+		return fmt.Sprintf("That is not an invite code (it starts with %q). %s", invite.Prefix, again)
+	case errors.Is(err, invite.ErrCorrupt):
+		return "That invite code is incomplete or has a typo. " + again
+	case errors.Is(err, invite.ErrExpired):
+		return fmt.Sprintf("That invite code has expired. Make a new one on a computer that is already in the database: `%s invite`.", brand.Command)
+	case errors.Is(err, invite.ErrVersion):
+		return "That invite code was made by a newer version of CoyoteDB. Update this computer first, then run the same command again."
+	}
+	return "That invite code does not work: " + baseMessage(err) + ". " + again
 }
 
 // clusterDetail is the detail of a cluster error (the part after its

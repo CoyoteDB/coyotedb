@@ -45,13 +45,13 @@ func TestM5ServiceRunWaitsForRequest(t *testing.T) {
 	root := t.TempDir()
 	a, b := newCNode(t, root, "node-a"), newCNode(t, root, "node-b")
 	a.serviceRun()
-	a.waitOut("This machine is not in a cluster yet", 30*time.Second)
+	a.waitOut("This computer is not set up yet", 30*time.Second)
 	time.Sleep(3 * time.Second)
 	if _, err := os.Stat(filepath.Join(a.dir, "cluster", "identity.json")); err == nil {
 		t.Fatal("the service created a cluster without being asked")
 	}
 	a.request("up", "")
-	a.waitOut("Press Ctrl-C to stop.", 3*time.Minute)
+	a.waitOut("It runs in the background and starts again", 3*time.Minute)
 	if _, err := os.Stat(filepath.Join(a.dir, coyoteagent.ServiceRequestFile)); !os.IsNotExist(err) {
 		t.Fatalf("request not removed: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestM5ServiceRunWaitsForRequest(t *testing.T) {
 
 	code := a.invite()
 	b.serviceRun()
-	b.waitOut("This machine is not in a cluster yet", 30*time.Second)
+	b.waitOut("This computer is not set up yet", 30*time.Second)
 	b.request("join", code)
 	waitFor(t, 3*time.Minute, "node-b streaming", b.isStreaming)
 	insertRange(t, a.conn(), 1000, 1050, "svc-")

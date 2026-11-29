@@ -23,7 +23,7 @@ describe('setup failures', () => {
 
   it('says what to do for the common ones', () => {
     expect(explainError({ code: 'duplicate_name', error: '' })).toMatch(/Pick another name for this computer/);
-    for (const code of ['secret_used', 'secret_expired', 'secret_unknown']) expect(explainError({ code, error: '' })).toMatch(/Make a new invite on a computer in the cluster \(Add a computer/);
+    for (const code of ['secret_used', 'secret_expired', 'secret_unknown']) expect(explainError({ code, error: '' })).toMatch(/Make a new invite on a computer that is already part of your database \(Add a computer/);
     expect(explainError({ code: 'unreachable', error: '' }, ['100.64.0.41:7555'])).toMatch(/tried 100\.64\.0\.41:7555.*firewall lets port 7555 in/);
     expect(explainError({ code: 'port_in_use', error: '' })).toMatch(/Another program on this computer uses a port/);
     expect(explainError({ code: 'disk_full', error: '' })).toMatch(/Free some space/);

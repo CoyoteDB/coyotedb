@@ -33,7 +33,7 @@ func TestArchiveProblem(t *testing.T) {
 			l := good
 			l.FailedCount, l.LastFailed, l.LastFailedAt = 7, "000000010000000000000005", t0.Add(time.Minute)
 			return l
-		}(), want, backup.PushState{LastError: "permission denied", LastErrorAt: t0.Add(time.Minute)}, "failing on this node (last failure: 000000010000000000000005"},
+		}(), want, backup.PushState{LastError: "permission denied", LastErrorAt: t0.Add(time.Minute)}, "failing on this computer (last failure: 000000010000000000000005"},
 		{"failed once, archived since", func() pg.ArchiveLive {
 			l := good
 			l.FailedCount, l.LastFailed, l.LastFailedAt = 1, "000000010000000000000003", t0.Add(-time.Minute)

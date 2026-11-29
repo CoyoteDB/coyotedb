@@ -18,6 +18,7 @@ import (
 	"coyotedb.com/coyote/internal/cluster"
 	"coyotedb.com/coyote/internal/control"
 	"coyotedb.com/coyote/internal/pg"
+	"coyotedb.com/coyote/internal/proxy"
 )
 
 // ConnInfo is how applications connect: the application role, over TLS,
@@ -88,16 +89,60 @@ func clientHosts(st cluster.State, self string) []string {
 
 // AppURL builds the libpq URL: every host, TLS with the server verified
 // against the cluster CA, and target_session_attrs=read-write so a client
-// whose first host is unreachable moves on to the next.
-func AppURL(hosts []string, password, caFile string) string {
-	u := url.URL{Scheme: "postgresql", User: url.UserPassword(pg.AppUser, password), Path: "/" + pg.AppDatabase}
+// whose first host is unreachable moves on to the next. lease is the
+// cluster's main-node lease (0: the default); the timeouts follow it
+// (appConnectTimeout, AppTCPUserTimeout; D75).
+func AppURL(hosts []string, password, caFile string, lease time.Duration) string {
+	return clientURL(pg.AppUser, password, "read-write", hosts, caFile, lease)
+}
+
+// ReaderURL is AppURL for the coding agents' read-only role
+// (pg.ReaderUser, D77). Its sessions are read-only by default
+// (default_transaction_read_only), which target_session_attrs=read-write
+// would take for a copy, so it asks for the primary instead.
+func ReaderURL(hosts []string, password, caFile string, lease time.Duration) string {
+	return clientURL(pg.ReaderUser, password, "primary", hosts, caFile, lease)
+}
+
+func clientURL(user, password, target string, hosts []string, caFile string, lease time.Duration) string {
+	u := url.URL{Scheme: "postgresql", User: url.UserPassword(user, password), Path: "/" + pg.AppDatabase}
 	u.Host = strings.Join(hosts, ",")
 	// libpq decodes only %XX in a URI, never '+', so spaces (a data folder
 	// under "Application Support") must be %20.
 	esc := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") }
-	u.RawQuery = "sslmode=verify-full&sslrootcert=" + esc(caFile) + "&target_session_attrs=read-write&connect_timeout=10"
+	u.RawQuery = "sslmode=verify-full&sslrootcert=" + esc(caFile) + "&target_session_attrs=" + target +
+		"&connect_timeout=" + strconv.Itoa(appConnectTimeout(lease)) +
+		"&tcp_user_timeout=" + strconv.FormatInt(AppTCPUserTimeout.Milliseconds(), 10)
 	return u.String()
 }
+
+// appConnectTimeout is the URL's connect_timeout in seconds: as long as a
+// client port holds a new connection while there is no main node
+// (proxy.HoldLeases leases, D64), so a client on one live host waits
+// through a failover instead of giving up first. libpq and pgx apply it to
+// each host in turn, over the whole attempt (TCP, TLS, sign-in), so a host
+// that never answers costs at most this long before the next is tried.
+func appConnectTimeout(lease time.Duration) int {
+	if lease <= 0 {
+		lease = proxy.DefaultLease
+	}
+	hold := proxy.HoldLeases * lease
+	return int((hold + time.Second - 1) / time.Second)
+}
+
+// AppTCPUserTimeout is the URL's tcp_user_timeout: libpq closes a
+// connection whose sent data has gone unacknowledged this long (the node
+// it is connected to lost power or its network), instead of waiting for
+// the system's own limit (about 15 minutes on Linux); on Linux it also
+// bounds the wait for an unanswered connection attempt. Where the system
+// lacks the option (macOS, Windows), libpq ignores it. Drivers that do not
+// know it (pgx) pass it to the server as the session setting of the same
+// name, which only applies to the server's own local socket (a macOS or
+// Windows server logs that it is not supported): harmless. A connection
+// held by a client port is not cut by it (its bytes are acknowledged);
+// connect_timeout bounds that wait. keepalives_* are not in the URL: no server setting has those names, so
+// such a driver would make the server refuse the connection.
+const AppTCPUserTimeout = 10 * time.Second
 
 func (a *Agent) connInfo() ConnInfo {
 	st := a.cn.State()
@@ -105,11 +150,11 @@ func (a *Agent) connInfo() ConnInfo {
 	ci.CANote = caPathNote(runtime.GOOS, ci.CAFile)
 	if st.PGSecrets == nil || st.PGSecrets.App == "" {
 		ci.Pending = true
-		ci.Note = "the application role is not set up yet; it is created once the main node is running"
+		ci.Note = "the app's user is not set up yet; it is made once the main computer is running"
 		return ci
 	}
 	ci.Password = st.PGSecrets.App
-	ci.URL = AppURL(ci.Hosts, ci.Password, ci.CAFile)
+	ci.URL = AppURL(ci.Hosts, ci.Password, ci.CAFile, st.Settings.LeaseDuration)
 	return ci
 }
 
@@ -137,11 +182,36 @@ func (a *Agent) apiConnInfo(w http.ResponseWriter, r *http.Request) {
 	control.WriteJSON(w, http.StatusOK, a.connInfo())
 }
 
+// readerInfo is connInfo for the coding agents' read-only role (D77). Its
+// password is derived from the superuser password (pg.ReaderPassword), so
+// every member can give it without asking the main computer; whether the
+// role exists there yet (a main computer still on an older release) shows
+// only when the login is tried.
+func (a *Agent) readerInfo() ConnInfo {
+	st := a.cn.State()
+	ci := ConnInfo{Hosts: clientHosts(st, a.cn.ID()), User: pg.ReaderUser, Database: pg.AppDatabase, CAFile: a.caFile()}
+	ci.CANote = caPathNote(runtime.GOOS, ci.CAFile)
+	if st.PGSecrets == nil || st.PGSecrets.Superuser == "" {
+		ci.Pending = true
+		ci.Note = "the database is not set up yet; it is made once the main computer is running"
+		return ci
+	}
+	ci.Password = pg.ReaderPassword(st.PGSecrets.Superuser)
+	ci.URL = ReaderURL(ci.Hosts, ci.Password, ci.CAFile, st.Settings.LeaseDuration)
+	return ci
+}
+
+// apiReaderInfo is GET /v1/conninfo/reader: the connection `coyote mcp`
+// uses for everything that only reads. Bearer token only.
+func (a *Agent) apiReaderInfo(w http.ResponseWriter, r *http.Request) {
+	control.WriteJSON(w, http.StatusOK, a.readerInfo())
+}
+
 // apiNewAppPassword gives the application role a new random password. The
 // main node applies it within a few seconds; existing sessions stay up.
 func (a *Agent) apiNewAppPassword(w http.ResponseWriter, r *http.Request) {
 	if st := a.cn.State(); st.PGSecrets == nil {
-		control.WriteError(w, http.StatusConflict, "not_ready", "the cluster has no database yet")
+		control.WriteError(w, http.StatusConflict, "not_ready", "there is no database yet")
 		return
 	}
 	pw, err := pg.GeneratePassword()
@@ -152,13 +222,13 @@ func (a *Agent) apiNewAppPassword(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	if _, err := a.cn.Apply(ctx, &cluster.SetAppPassword{Password: pw}); err != nil {
-		apiErr(w, fmt.Errorf("could not change the password (the cluster must have a leader): %w", err))
+		apiErr(w, fmt.Errorf("could not change the password (the computers must be able to agree: is the main computer running?): %w", err))
 		return
 	}
 	// Committed; this node's copy of the state may lag by a moment.
 	ci := a.connInfo()
 	ci.Pending, ci.Note, ci.Password = false, "", pw
 	ci.CANote = caPathNote(runtime.GOOS, ci.CAFile)
-	ci.URL = AppURL(ci.Hosts, pw, ci.CAFile)
+	ci.URL = AppURL(ci.Hosts, pw, ci.CAFile, a.cn.State().Settings.LeaseDuration)
 	control.WriteJSON(w, http.StatusOK, ci)
 }

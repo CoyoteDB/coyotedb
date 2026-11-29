@@ -35,17 +35,18 @@ headers):
 npm run build && npm run mock   # http://127.0.0.1:4330
 ```
 
-Mock options: `--port`, `--scenario <id>`, `--m7` (coding agents return
-sample data instead of 501), `--quiet`. `MOCK_SPEED=4` makes timed processes
+Mock options: `--port`, `--scenario <id>`, `--quiet`. `MOCK_SPEED=4` makes timed processes
 (setup, copying, failover) run faster.
 
 `--real-features` (or `MOCK_REAL_FEATURES=1`) makes the mock serve exactly the
 `features` of today's real agent (`GET /v1/version`): `setup`,
-`invite_probe`, `invite_cancel`, `app_password`, `set_address` and `backups` are on;
+`invite_probe`, `invite_cancel`, `app_password`, `set_address`, `backups`, `migrate`
+and `agents` (the agent kit, D71) are on;
 the routes of the others answer 501 `not_yet_available` like the agent does
-(rename, invite role, forced promote, cluster name, remote dashboard,
-agents; invites are listed as `data`, and a create with a
-`cluster_name` is refused). Without it every feature is on (agents follow `--m7`).
+(rename, invite role, forced promote, cluster name, remote dashboard;
+invites are listed as `data`, and a create with a
+`cluster_name` is refused). Without it every feature is on, including the
+forced promote. `/v1/agents*` answers 501 in both modes, like the agent.
 
 In both modes the setup routes match the real agent (`internal/agent/setup.go`,
 `dash_invite.go`): before this computer is a member only session, version,
@@ -65,10 +66,12 @@ join named `node-a` stops with `duplicate_name`.
 | id | What it shows |
 |---|---|
 | `fresh` | New install, setup wizard (start new or join) |
+| `fresh-docker` | New install inside Docker: the host address is asked for |
+| `docker` | 2 nodes, this one in Docker: Settings and Coding agents show the container forms |
 | `single` | One computer, no copy |
 | `two-healthy` | Main node + copy, in sync |
 | `two-copy-down` | Copy not responding: "running on one copy" |
-| `two-main-down` | 2 nodes, main gone: forced switch-over with typed confirmation |
+| `two-main-down` | 2 nodes, no witness, main gone, seen from the copy: the real agent's problems (no leader). With `--real-features`, no switch-over is offered (the "start it again" text); without, the forced switch-over with typed confirmation |
 | `two-witness` | 2 data computers + witness |
 | `three-healthy` | 3 data computers |
 | `failover` | Automatic takeover in progress; finishes by itself |
@@ -89,12 +92,35 @@ join named `node-a` stops with `duplicate_name`.
 | `backups-incomplete` | One full backup is incomplete |
 | `backups-check-fails` | A backup check finds damage |
 | `backups-witness` | The dashboard opened on a witness (no backups there) |
+| `migrate-running` | Move a database in: a one-time move copying (resume on reload) |
+| `migrate-live` | A live copy in sync, ready to switch |
+| `migrate-live-replace` | A live copy into `app`, which is not empty: the switch asks for the database's name |
+| `migrate-look-failed` | The first look at the cluster fails; the page tries again by itself and shows the live copy |
+| `migrate-live-elsewhere` | A live copy that runs on the main node `node-a` (this is `node-b`) |
+| `migrate-cutover-pending` | A switch stopped partway: switch again or cancel |
+| `migrate-cancel-pending` | A cancel stopped partway: cancel again |
+| `migrate-done` | A finished move: the result and "Change your app to use this" |
+| `migrate-failed` | A move that failed (`main_changed`), with what is left behind |
+| `migrate-not-main` | This computer is not the main node: a live copy is not possible here |
+| `migrate-busy` | Another move holds the cluster's lock (`coyote migrate on node-a`) |
+| `migrate-witness` | The page opened on a witness (`not_data_node`) |
 
 Backups in the mock (`mock/backups.mjs`): folder paths starting `/mnt/`,
 `/Volumes/` or `/media/` are another disk, `/readonly…` cannot be written,
 `/full…` is too full; the S3 secret `wrong` and the bucket `missing` are
 refused, an endpoint with `nowhere` cannot be reached. A restore into
 `/var/lib/coyote`, `/etc…` or `/home/sam/notes` is "not empty".
+
+Moving a database in, in the mock (`mock/migrate.mjs`): the password
+`wrong` is refused, a host starting `nowhere` cannot be reached, a host
+`new.example` runs PostgreSQL 19 (too new), anything not shaped like a
+connection string is a bad string. The source database's name picks the
+case: `postgis` needs a missing extension (cleared by "leave it out"),
+`nowal` cannot be live-copied (`wal_level`), `big` is 5 GB (live copy
+recommended), `slow` copies ten times slower (for Cancel), `mismatch` fails
+the check against the source. After one finished move, database `app` is
+"not empty" until "Replace what is there". The mock never keeps the
+password.
 
 Mock-only routes (`/__mock/*`): `scenarios`, `scenario` (POST `{id}`),
 `login-link`, `codes` (sample valid, expired, garbled and messy invites),
@@ -183,9 +209,9 @@ New (details in API.md, checklist in API.md §18):
 11. The `cluster_name` setting, `PATCH /v1/members/{node}` (rename) and
     `GET /v1/version`.
 12. M7: `/v1/backups*` is served (D63, D65; `mock/backups.mjs` plays every
-    state). `/v1/agents*`: until M7 it returns 501
-    `not_yet_available`, and the UI shows a calm "coming in a later version"
-    page.
+    state). `/v1/agents*` stays 501 `not_yet_available` (D71 has no HTTP
+    endpoint); the Coding agents page explains `coyote agent-setup` and
+    calls no route.
 
 The UI tolerates the fields that are not there yet: with only today's
 `/v1/status`, the overview still works.

@@ -117,7 +117,7 @@ type prepareResp struct {
 // join with the reason.
 func (a *Agent) mixedPrepare(ctx context.Context) (prepareResp, error) {
 	if _, role := a.currentPG(); role != "primary" {
-		return prepareResp{}, errors.New("this node is not the running main node")
+		return prepareResp{}, errors.New("this computer is not the running main computer")
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -153,7 +153,7 @@ func (a *Agent) mixedPrepare(ctx context.Context) (prepareResp, error) {
 			objs = append(objs, f.Database+": "+f.Object)
 		}
 		return prepareResp{Blocked: "Sort rules that are not built in are in use (" + strings.Join(objs, ", ") +
-			"), so text would sort differently on another kind of machine. Change what uses them to COLLATE pg_c_utf8 (`" + brand.Command + " status` lists the objects), then join again."}, nil
+			"), so text would sort differently on another kind of computer. Change what uses them to COLLATE pg_c_utf8 (`" + brand.Command + " status` lists the objects), then join again."}, nil
 	}
 	// D49: structures that recompute float or geometric maths refuse the
 	// join, listed by name.
@@ -168,7 +168,7 @@ func (a *Agent) mixedPrepare(ctx context.Context) (prepareResp, error) {
 		}
 	}
 	if len(objs) > 0 {
-		return prepareResp{Blocked: "These recompute decimal (floating-point) or geometric maths, which can differ in the last digit between kinds of machines: " +
+		return prepareResp{Blocked: "These recompute decimal (floating-point) or geometric maths, which can differ in the last digit between kinds of computers: " +
 			strings.Join(objs, ", ") + ". Drop them or build them on an exact type (numeric, integer); plain indexes on float columns are fine. Then join again."}, nil
 	}
 	a.log.Info("mixed systems: this cluster is now built-in-sorting only (prepared for a machine of another kind)")
@@ -209,10 +209,10 @@ func (a *Agent) promoteBlocked(ctx context.Context, st cluster.State, lsn pg.LSN
 	defer cancel()
 	from := a.primaryName(st)
 	refuse := func(why string) string {
-		return fmt.Sprintf("this copy is a different kind of machine than %s and may not take over: %s", from, why)
+		return fmt.Sprintf("this copy is a different kind of computer than %s and may not take over: %s", from, why)
 	}
 	if !st.Settings.MixedOS {
-		return refuse("mixing kinds of machines is off for this cluster")
+		return refuse("mixing kinds of computers is off for this database")
 	}
 	// This copy's own last recorded result (in the cluster state): damage
 	// found on its own disk always refuses. A blocking audit result makes
@@ -293,7 +293,7 @@ func (a *Agent) driftedMain(ctx context.Context, st cluster.State) {
 		a.log.Warn("mixed systems: could not change whether writes are refused (retried)", "err", err)
 	} else if changed && drift != "" {
 		a.log.Error("mixed systems: this main node changed since it joined; it refuses writes until it hands over or the change is undone", "why", drift)
-		a.say("This main node's database programs changed since it joined, so it no longer matches the other data nodes. It refuses writes now (reads still work) and hands over to a healthy copy if there is one.")
+		a.say("This main computer's database programs changed since it joined, so it no longer matches the other data computers. It refuses writes now (reads still work) and hands over to a healthy copy if there is one.")
 	} else if changed {
 		a.log.Info("mixed systems: the change on this main node is gone; writes are accepted again")
 	}
@@ -321,7 +321,7 @@ func (a *Agent) driftedMain(ctx context.Context, st cluster.State) {
 		a.log.Warn("mixed systems: hand-over failed; writes stay refused, retried", "to", target.Name, "err", err)
 		return
 	}
-	a.say("Handed over to %s; this node now stops and waits for a fresh copy once it matches again.", target.Name)
+	a.say("Handed over to %s; this computer now stops and waits for a fresh copy once it matches again.", target.Name)
 }
 
 // handoverTarget picks a copy a drifted main node can hand over to: an

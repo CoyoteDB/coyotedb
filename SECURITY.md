@@ -4,10 +4,10 @@
 
 | Version | Security fixes |
 |---|---|
-| The newest 0.1.x release | Yes |
-| Older 0.1.x releases | No: update to the newest 0.1.x release |
+| The newest 0.2.x release | Yes |
+| Older releases (0.1.x, older 0.2.x) | No: update to the newest 0.2.x release |
 
-Fixes are made as a new patch release (0.1.1, 0.1.2, ...), not as changes
+Fixes are made as a new patch release (0.2.1, 0.2.2, ...), not as changes
 to an old one. `CHANGELOG.md` lists every release, the PostgreSQL version
 it carries, and what it fixes.
 
@@ -50,7 +50,7 @@ These are our aims, not guarantees.
 
 ## Updating
 
-A patch release updates a running cluster one computer at a time, with the
+A patch release goes on a running database one computer at a time, with the
 database up and no saved write lost: the copies first, then a planned
 switch-over, then the old main computer. Step by step for Docker:
 `docker/README.md`, "Updating to a new version".

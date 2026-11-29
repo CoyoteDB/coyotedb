@@ -110,7 +110,7 @@ func backupFlags(name string, stderr io.Writer) (*flag.FlagSet, *string, *int, *
 
 func backupShow(args []string, stdout, stderr io.Writer) int {
 	fs, dataDir, ctlPort, asJSON := backupFlags("", stderr)
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
@@ -132,7 +132,7 @@ func backupShow(args []string, stdout, stderr io.Writer) int {
 
 func backupList(args []string, stdout, stderr io.Writer) int {
 	fs, dataDir, ctlPort, asJSON := backupFlags("list", stderr)
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
@@ -189,7 +189,7 @@ func backupList(args []string, stdout, stderr io.Writer) int {
 func backupNowCmd(args []string, stdout, stderr io.Writer) int {
 	fs, dataDir, ctlPort, _ := backupFlags("now", stderr)
 	wait := fs.Bool("wait", false, "wait until it is done")
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
@@ -277,7 +277,7 @@ func backupSchedule(args []string, stdout, stderr io.Writer) int {
 
 func backupOnOff(on bool, args []string, stdout, stderr io.Writer) int {
 	fs, dataDir, ctlPort, _ := backupFlags("on", stderr)
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	if !on {
@@ -383,12 +383,12 @@ func printKeyWarning(w io.Writer, key string) {
 	fmt.Fprintln(w, "  Save it now somewhere that is not one of these computers: a password manager, or on paper.")
 	fmt.Fprintln(w, "  The backups are encrypted with it. If every computer is lost and nobody has this key,")
 	fmt.Fprintln(w, "  nobody can read the backups, not even us.")
-	fmt.Fprintf(w, "  While a cluster computer runs, `%s backup key` shows it again.\n\n", brand.Command)
+	fmt.Fprintf(w, "  While one of the database's computers runs, `%s backup key` shows it again.\n\n", brand.Command)
 }
 
 func backupKey(args []string, stdout, stderr io.Writer) int {
 	fs, dataDir, ctlPort, _ := backupFlags("key", stderr)
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
@@ -436,11 +436,11 @@ func backupRestore(args []string, stdout, stderr io.Writer, check bool) int {
 	dataDir := dataDirFlag(fs)
 	into := fs.String("into", "", "a new or empty folder to restore into")
 	to := fs.String("to", "", `the moment to restore: "2026-11-24 14:05", RFC 3339, or "15m ago" (default: everything saved)`)
-	from := fs.String("from", "", "where the backups are when this computer is not in the cluster: a folder or s3://BUCKET/PREFIX")
+	from := fs.String("from", "", "where the backups are when this computer is not set up: a folder or s3://BUCKET/PREFIX")
 	endpoint := fs.String("endpoint", "", "(s3) the storage address")
 	region := fs.String("region", "", "(s3) region")
 	access := fs.String("access-key", "", "(s3) access key id")
-	clusterID := fs.String("cluster", "", "which cluster's backups, when the place holds several")
+	clusterID := fs.String("cluster", "", "which database's backups, when the place holds several")
 	port := fs.Int("pg-port", 0, "Postgres port on 127.0.0.1 while restoring (default: a free one)")
 	pos, err := parseArgs(fs, args)
 	if err != nil || len(pos) > 0 || (!check && *into == "") {
@@ -548,7 +548,7 @@ func backupRestore(args []string, stdout, stderr io.Writer, check bool) int {
 	}
 	rows(stdout, [][2]string{{"From full backup", res.Backup.ID}, {"Last change in it", orUnknown(last)}})
 	if *from == "" {
-		fmt.Fprintln(stdout, "Nothing in the running cluster was changed.")
+		fmt.Fprintln(stdout, "Nothing in the running database was changed.")
 	}
 	fmt.Fprintf(stdout, "\nStart it as a new, separate database (ports picked that are free here now):\n\n    %s\n\n", agent.RestoredStartCommand(res.Dir))
 	fmt.Fprintln(stdout, "Look at it, copy out what you need, or move your app to it. Your running database stays as it is.")
@@ -603,7 +603,7 @@ func restoreSource(ctx context.Context, from, endpoint, region, access, clusterI
 		case 1:
 			clusterID = ids[0]
 		default:
-			return cfg, fmt.Errorf("%s holds backups of several clusters (%s); pick one with --cluster", base.Label(), strings.Join(ids, ", "))
+			return cfg, fmt.Errorf("%s holds backups of several databases (%s); pick one with --cluster", base.Label(), strings.Join(ids, ", "))
 		}
 	}
 	cfg.ClusterID = clusterID
@@ -657,7 +657,7 @@ func parseWhen(s string, now time.Time) (time.Time, error) {
 func walPush(args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet("backup wal-push", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dataDir := fs.String("data-dir", "", "the node's data folder")
+	dataDir := fs.String("data-dir", "", "the data folder")
 	pos, err := parseArgs(fs, args)
 	if err != nil || len(pos) != 2 || *dataDir == "" {
 		fmt.Fprintln(stderr, "usage: backup wal-push --data-dir DIR PATH NAME")

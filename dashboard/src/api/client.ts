@@ -140,9 +140,12 @@ export const api = {
   checkBackup: () => post<T.BackupJob>('/backups/check'),
   planRestore: (r: { to?: string; into?: string }) => post<T.RestorePlan>('/backups/restore', { ...r, dry_run: true }),
   restore: (r: { to?: string; into: string }) => post<T.BackupJob>('/backups/restore', r),
-  agents: () => get<T.Agents>('/agents'),
-  createAgentKey: (name: string, access: T.AgentKey['access']) => post<{ key: T.AgentKey; secret: string }>('/agents/keys', { name, access }),
-  revokeAgentKey: (id: string) => request<{ message: string }>('DELETE', '/agents/keys/' + encodeURIComponent(id)),
+  // §13a: the connection string travels only in these POST bodies.
+  migrate: () => get<T.MigrateView>('/migrate'),
+  checkMigrate: (r: T.MigrateCheckRequest) => post<T.MigrateCheck>('/migrate/check', r),
+  startMigrate: (r: T.MigrateStartRequest) => post<T.MigrateJob>('/migrate', r),
+  cutoverMigrate: (r: { app_stopped: true; database?: string; replace?: boolean; confirm_database?: string }) => post<T.MigrateJob>('/migrate/cutover', r),
+  cancelMigrate: (database?: string) => post<T.MigrateJob>('/migrate/cancel', database ? { database } : {}),
 };
 
 export function errorCode(err: unknown): string {

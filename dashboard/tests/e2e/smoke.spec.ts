@@ -70,7 +70,7 @@ test('wizard: start a new database, then make an invite', async ({ page, request
   await axe(page, 'wizard success');
   await shot(page, 'wizard-5-success-1440-light');
 
-  await page.getByRole('button', { name: /Go to the dashboard/ }).click();
+  await page.getByRole('button', { name: /Open the control panel/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('All good');
   await expect(page.locator('.topbar')).toContainText('Bakery orders');
   // The setup page's stream carries setup events only: a member opens a new one.
@@ -89,7 +89,7 @@ test('wizard: join with a pasted code (spaces, line breaks, quotes)', async ({ p
   await page.getByRole('button', { name: /Join with an invite code/ }).click();
   await page.getByLabel('Invite code').fill(c.messy);
   await expect(page.getByText(/Valid invite, expires in/)).toBeVisible();
-  await expect(page.getByText('The cluster answered at 100.64.0.41:7481. It is the cluster this code was made for.')).toBeVisible();
+  await expect(page.getByText('Your database answered at 100.64.0.41:7481. It is the one this code was made for.')).toBeVisible();
   // Today's agent cannot learn the cluster's system, so nothing is claimed about it.
   await expect(page.getByText(/Must run Linux/)).toHaveCount(0);
   await expect(page.getByRole('radio', { name: /A data computer/ })).toBeChecked();
@@ -100,15 +100,15 @@ test('wizard: join with a pasted code (spaces, line breaks, quotes)', async ({ p
   await page.getByLabel('Computer name').fill('node-b');
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Join and copy the data' }).click();
-  await expect(page.getByRole('heading', { name: 'Joining the cluster' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Joining your database' })).toBeVisible();
   // The agent's order: the program files first, then the cluster.
   const labels = await page.locator('.steps .s-label').allInnerTexts();
-  expect(labels.map((t) => t.trim())).toEqual(['Downloading PostgreSQL', 'Checking the download', 'Contacting the cluster', 'Copying the data', 'Following live']);
+  expect(labels.map((t) => t.trim())).toEqual(['Downloading PostgreSQL', 'Checking the download', 'Contacting your other computers', 'Copying the data', 'Following live']);
   await expect(page.getByRole('progressbar', { name: 'Copying the data' })).toBeVisible({ timeout: 15_000 });
   await shot(page, 'wizard-join-2-copying-360-light');
   await expect(page.getByRole('heading', { name: 'This computer is now a copy' })).toBeVisible({ timeout: 30_000 });
   await shot(page, 'wizard-join-3-done-360-light');
-  await page.getByRole('button', { name: /Go to the dashboard/ }).click();
+  await page.getByRole('button', { name: /Open the control panel/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('All good');
   expect(failed).toEqual([]);
   expect(problems).toEqual([]);
@@ -136,7 +136,7 @@ test('wizard: garbled, expired and already-used invite codes; try again keeps th
   await page.getByRole('button', { name: 'Join and copy the data' }).click();
   await expect(page.getByRole('heading', { name: 'Joining did not finish' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/already used by another computer/)).toBeVisible();
-  await expect(page.getByText(/Make a new invite on a computer in the cluster/)).toBeVisible();
+  await expect(page.getByText(/Make a new invite on a computer that is already part of your database/)).toBeVisible();
   await axe(page, 'join failed');
   await shot(page, 'wizard-invite-used-768-light');
 
@@ -169,7 +169,7 @@ test('wizard: a different kind of computer: join anyway, then join as a witness'
   await axe(page, 'mixed os off');
   await shot(page, 'wizard-mixed-os-off-1440-light');
 
-  await page.getByRole('button', { name: 'Join anyway (the cluster checks this computer first)' }).click();
+  await page.getByRole('button', { name: 'Join anyway (your database checks this computer first)' }).click();
   await expect(page.getByRole('heading', { name: 'Joining did not finish' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/This computer cannot hold a copy of the data/)).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('button', { name: /Join anyway/ })).toHaveCount(0);
@@ -186,10 +186,10 @@ test('wizard: cluster not reachable (probe and join), with next steps', async ({
   await signIn(page);
   await page.getByRole('button', { name: /Join with an invite code/ }).click();
   await page.getByLabel('Invite code').fill(c.valid);
-  await expect(page.getByText('Cannot reach the cluster from here yet')).toBeVisible();
+  await expect(page.getByText('Cannot reach your database from here yet')).toBeVisible();
   await expect(page.getByText(/No answer from 100\.64\.0\.41:7481\. .*firewall lets port 7481 in/)).toBeVisible();
   await page.getByRole('button', { name: 'Check again' }).click();
-  await expect(page.getByText('Cannot reach the cluster from here yet')).toBeVisible();
+  await expect(page.getByText('Cannot reach your database from here yet')).toBeVisible();
   await axe(page, 'probe unreachable');
   await noOverflow(page, 'probe unreachable 360');
   await shot(page, 'wizard-probe-unreachable-360-light');
@@ -197,7 +197,7 @@ test('wizard: cluster not reachable (probe and join), with next steps', async ({
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Join and copy the data' }).click();
-  await expect(page.getByText(/None of the cluster’s computers answered \(tried 100\.64\.0\.41:7481\)/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/None of your database’s computers answered \(tried 100\.64\.0\.41:7481\)/)).toBeVisible({ timeout: 15_000 });
   await noOverflow(page, 'join unreachable 360');
 });
 
@@ -208,8 +208,8 @@ test('wizard: another cluster answers: shown clearly, cannot continue', async ({
   await signIn(page);
   await page.getByRole('button', { name: /Join with an invite code/ }).click();
   await page.getByLabel('Invite code').fill(c.valid);
-  await expect(page.getByText('That is not the cluster this code was made for')).toBeVisible();
-  await expect(page.getByText(/Check that the code is the newest one, or create a new invite/)).toBeVisible();
+  await expect(page.getByText('That is not the database this code was made for')).toBeVisible();
+  await expect(page.getByText(/Check that the code is the newest one, or make a new invite code/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled();
   await axe(page, 'probe wrong cluster');
   await shot(page, 'wizard-probe-wrong-cluster-768-light');
@@ -238,7 +238,7 @@ test('wizard: an earlier join that did not finish', async ({ page, request }) =>
   await page.setViewportSize({ width: 768, height: 1000 });
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Joining did not finish' })).toBeVisible();
-  await expect(page.getByText(/started joining a cluster but did not finish/)).toBeVisible();
+  await expect(page.getByText(/started joining a database but did not finish/)).toBeVisible();
   await axe(page, 'unfinished join');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('heading', { name: 'Paste the invite code' })).toBeVisible();
@@ -252,7 +252,7 @@ const MEMBER_SCENARIOS: { id: string; tone: RegExp; sentence: RegExp }[] = [
   { id: 'two-copy-down', tone: /Running on one copy/, sentence: /only on node-a/ },
   { id: 'two-main-down', tone: /Down/, sentence: /node-a, the main computer, is not responding/ },
   { id: 'two-witness', tone: /All good/, sentence: /pi-witness keeps watch/ },
-  { id: 'three-healthy', tone: /All good/, sentence: /saved on 3 computers/ },
+  { id: 'three-healthy', tone: /All good/, sentence: /on at least 2 computers; all 3 have it/ },
   { id: 'failover', tone: /Switching over/, sentence: /node-a stopped responding/ },
   { id: 'rejoining', tone: /Running on one copy/, sentence: /only on node-a/ },
   { id: 'needs-reclone', tone: /Needs attention/, sentence: /node-c/ },
@@ -376,15 +376,21 @@ test('connect: password only after reveal; snippets', async ({ page, request }) 
   await signIn(page, '/connect');
   const cs = page.locator('.code pre').first();
   await expect(cs).toContainText(
-    'postgresql://app:YOUR_PASSWORD@100.64.0.41:5432,100.64.0.42:5432,100.64.0.43:5432/app?sslmode=verify-full&sslrootcert=/path/to/coyote-ca.crt&target_session_attrs=read-write&connect_timeout=10',
+    'postgresql://app:YOUR_PASSWORD@100.64.0.41:5432,100.64.0.42:5432,100.64.0.43:5432/app?sslmode=verify-full&sslrootcert=/path/to/coyote-ca.crt&target_session_attrs=read-write&connect_timeout=30&tcp_user_timeout=10000',
   );
   await page.getByLabel('Your app runs on').selectOption('local');
-  await expect(cs).toContainText('@127.0.0.1:5432/app?sslmode=verify-full&sslrootcert=/var/lib/coyote/ca.crt&connect_timeout=10');
+  await expect(cs).toContainText('@127.0.0.1:5432/app?sslmode=verify-full&sslrootcert=/var/lib/coyote/ca.crt&connect_timeout=30&tcp_user_timeout=10000');
   await page.getByLabel('Your app runs on').selectOption('all');
   await page.getByRole('button', { name: /Show password/ }).click();
   await expect(cs).toContainText('kq3V-mock-password_9zLw');
   await page.getByRole('tab', { name: 'Node.js · pg' }).click();
   await expect(page.getByText('This driver takes one address')).toBeVisible();
+  // node-postgres cannot parse several hosts: this computer's client port, the timeout in code.
+  const snippet = page.locator('#snippet .code pre').first();
+  await expect(snippet).toContainText('DATABASE_URL="postgresql://app:kq3V-mock-password_9zLw@100.64.0.41:5432/app?sslmode=verify-full');
+  await expect(snippet).toContainText('connectionTimeoutMillis: 30000');
+  await expect(page.getByText(/listing all computers is better/)).toBeVisible();
+  await axe(page, 'connect node-pg');
   await shot(page, 'flow-connect-revealed-1440-light');
   await page.getByRole('button', { name: /Hide password/ }).click();
   await expect(cs).not.toContainText('kq3V-mock-password_9zLw');
@@ -547,7 +553,7 @@ test('real agent features: the setup page sends only what the agent takes', asyn
     await expect(page.getByRole('heading', { name: 'Your database is running' })).toBeVisible({ timeout: 20_000 });
     expect(bodies.length).toBe(1);
     expect(JSON.parse(bodies[0]!)).toEqual({ name: 'office-mini', advertise: '100.64.0.44' });
-    await page.getByRole('button', { name: /Go to the dashboard/ }).click();
+    await page.getByRole('button', { name: /Open the control panel/ }).click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('All good');
     expect(failed).toEqual([]);
     expect(problems).toEqual([]);
@@ -562,10 +568,10 @@ test('planned switch-over with confirmation', async ({ page, request }) => {
   await signIn(page, '/switch');
   await page.getByRole('radio', { name: /node-c/ }).check();
   await page.getByRole('button', { name: /Switch over to node-c/ }).click();
-  await expect(page.getByRole('dialog')).toContainText('Make node-c the main node?');
+  await expect(page.getByRole('dialog')).toContainText('Make node-c the main computer?');
   await shot(page, 'flow-switch-confirm-1440-light');
   await page.getByRole('dialog').getByRole('button', { name: 'Switch over' }).click();
-  await expect(page.getByText('node-c is now the main node.')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('node-c is now the main computer.')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Overview' }).click();
   await expect(page.locator('.node-card.main')).toContainText('node-c');
 });
@@ -575,8 +581,8 @@ test('forced promote in the 2-node case needs typing the name and ticking the wa
   await page.setViewportSize({ width: 768, height: 1000 });
   await signIn(page);
   await page.getByRole('link', { name: 'Switch over' }).first().click();
-  await expect(page.getByRole('heading', { name: 'Make node-b the main node' })).toBeVisible();
-  await page.getByRole('button', { name: /Make node-b the main node…/ }).click();
+  await expect(page.getByRole('heading', { name: 'Make node-b the main computer' })).toBeVisible();
+  await page.getByRole('button', { name: /Make node-b the main computer…/ }).click();
   const dlg = page.getByRole('dialog');
   const go = dlg.getByRole('button', { name: 'Make node-b main' });
   await expect(go).toBeDisabled();
@@ -587,7 +593,7 @@ test('forced promote in the 2-node case needs typing the name and ticking the wa
   await axe(page, 'forced promote dialog');
   await shot(page, 'flow-forced-promote-768-light');
   await go.click();
-  await expect(page.getByText(/node-b is now the main node/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/node-b is now the main computer/)).toBeVisible({ timeout: 15_000 });
 });
 
 test('failover completes by itself and the overview follows live', async ({ page, request }) => {
@@ -599,7 +605,7 @@ test('failover completes by itself and the overview follows live', async ({ page
   await expect(page.locator('.node-card.main')).toContainText('node-c');
   await shot(page, 'flow-failover-after-1440-light');
   await page.getByRole('link', { name: 'Activity' }).click();
-  await expect(page.getByText('node-c became the main node (node-a stopped responding)')).toBeVisible();
+  await expect(page.getByText('node-c became the main computer (node-a stopped responding)')).toBeVisible();
 });
 
 test('remove a computer spells out consequences and needs the name', async ({ page, request }) => {
@@ -608,7 +614,7 @@ test('remove a computer spells out consequences and needs the name', async ({ pa
   await signIn(page, '/settings');
   await page.locator('li', { hasText: 'pi-witness' }).getByRole('button', { name: 'Remove' }).click();
   const dlg = page.getByRole('dialog');
-  await expect(dlg).toContainText('Switch-over will no longer happen by itself');
+  await expect(dlg).toContainText('A copy no longer takes over by itself: if the main computer stops, the database waits until it is back.');
   await dlg.getByRole('textbox').fill('pi-witness');
   await shot(page, 'flow-remove-witness-1440-light');
   await dlg.getByRole('button', { name: 'Remove pi-witness' }).click();

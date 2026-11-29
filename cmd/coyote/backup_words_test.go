@@ -101,7 +101,7 @@ func TestRestoreNext(t *testing.T) {
 		{fmt.Errorf("x: %w", backup.ErrWrongKey), false, "backup key"},
 		{errors.New("/tmp/x is not empty"), false, "Pick a new folder name"},
 		{errors.New("amcheck: damage"), true, "Your running database is fine; this backup is not."},
-		{errors.New("pg_ctl failed"), false, "Nothing in the running cluster was changed."},
+		{errors.New("pg_ctl failed"), false, "Nothing in the running database was changed."},
 	}
 	for _, c := range cases {
 		if got := restoreNext(c.err, c.check); !strings.Contains(got, c.want) {

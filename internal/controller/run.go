@@ -62,8 +62,8 @@ type Config struct {
 	// two never interleave.
 	Busy *sync.Mutex
 	// Fault is a test hook called at named points ("failover-after-cut",
-	// "failover-before-cas", "failover-after-cas", "sync-after-s",
-	// "degrade-after-eligible"); nil in normal use.
+	// "failover-before-cas", "failover-after-cas", "sync-add-before-r",
+	// "sync-after-s", "degrade-after-eligible"); nil in normal use.
 	Fault func(ctx context.Context, point string) error
 }
 
@@ -630,6 +630,9 @@ func (c *Controller) applyS(ctx context.Context, st cluster.State, in Input) err
 
 // syncAdd: R first, then S (rule 3). Adding only tightens rule 2.
 func (c *Controller) syncAdd(ctx context.Context, st cluster.State, in Input, id string) error {
+	if err := c.cfg.Fault(ctx, "sync-add-before-r"); err != nil {
+		return err
+	}
 	if err := c.setR(ctx, st, append(slices.Clone(st.Sync.Members), id)); err != nil {
 		return err
 	}

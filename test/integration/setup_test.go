@@ -188,7 +188,7 @@ func TestSetupJoinInviteNotOnCommandLine(t *testing.T) {
 		t.Fatalf("join without a code: %v\n%s", err, out)
 	}
 	out, _ = runCoyoteDB("join", "coyote-0000", "--data-dir", filepath.Join(root, "nobody"))
-	if !strings.Contains(out, "Tip: an invite code typed after") || !strings.Contains(out, "does not work") {
+	if !strings.Contains(out, "Tip: an invite code typed after") || !strings.Contains(out, "incomplete or has a typo") {
 		t.Fatalf("join with a bad code as an argument:\n%s", out)
 	}
 }
@@ -210,7 +210,7 @@ func (n *pageNode) start() {
 		"--control-port", strconv.Itoa(n.ctl), "--pg-port", strconv.Itoa(n.port), "--client-port", strconv.Itoa(n.client)}
 	n.a = launchWith(n.t, "", nil, args...)
 	n.waitOut("/login#t=", time.Minute)
-	if strings.Contains(n.a.out.String(), "Press Ctrl-C to stop.") {
+	if strings.Contains(n.a.out.String(), "Keep this window open: closing it (or Ctrl-C) stops") {
 		n.t.Fatal("the setup page agent claims a running node before it is set up")
 	}
 	var link string
@@ -451,7 +451,7 @@ func TestSetupContainerAddressRefused(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("neither stopped nor started:\n%s", a2.out.String())
 		case <-time.After(200 * time.Millisecond):
-			past = strings.Contains(a2.out.String(), "Creating a new cluster")
+			past = strings.Contains(a2.out.String(), "Setting up a new database")
 		}
 	}
 	if strings.Contains(a2.out.String(), "inside a container") {
@@ -470,7 +470,7 @@ func TestSetupContainerAddressRefused(t *testing.T) {
 	waitNoNodeProcs(t, n2.dir, 15*time.Second)
 	// With COYOTE_ADVERTISE the address is the person's choice: no refusal.
 	out, _ = run("COYOTE_TEST_CONTAINER=docker", "COYOTE_ADVERTISE=127.0.0.1:"+strconv.Itoa(n.listen))
-	if strings.Contains(out, "inside a container") || !strings.Contains(out, "Other machines will reach this one at 127.0.0.1:"+strconv.Itoa(n.listen)) {
+	if strings.Contains(out, "inside a container") || !strings.Contains(out, "Other computers will reach this one at 127.0.0.1:"+strconv.Itoa(n.listen)) {
 		t.Fatalf("COYOTE_ADVERTISE not used:\n%s", out)
 	}
 	waitNoNodeProcs(t, n.dir, 15*time.Second)

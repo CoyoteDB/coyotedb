@@ -498,7 +498,7 @@ func (a *Agent) runSetup(ctx context.Context) error {
 		// A service must not stop over a port the request may still
 		// choose: wait for `up` / `join` without the setup page.
 		a.log.Warn("setup page not served", "err", err)
-		a.say("The setup page is not available (%v). Waiting for `%s up` (new cluster) or `%s join`; they can choose other ports.", err, brand.Command, brand.Command)
+		a.say("The setup page is not available (%v). Waiting for `%s up` (a new database) or `%s join`; they can choose other ports.", err, brand.Command, brand.Command)
 		req, err := a.awaitSetup(ctx, nil)
 		if err != nil {
 			return err
@@ -533,13 +533,13 @@ func (a *Agent) runSetup(ctx context.Context) error {
 		return err
 	}
 	if pending {
-		a.setup.failMsg("unfinished_join", "This computer started joining a cluster but did not finish. Join again with the same invite code to finish, or start over.")
+		a.setup.failMsg("unfinished_join", "This computer started joining a database but did not finish. Join again with the same invite code to finish, or start over.")
 	}
 	if a.cfg.Wizard {
 		a.announceSetup(sd)
 	} else {
 		a.log.Info("waiting for a request", "file", ServiceRequestPath(a.node.StateDir), "control", srv.Addr())
-		a.say("This machine is not in a cluster yet. Waiting for `%s up` (new cluster), `%s join`, or the setup page (`%s setup`).", brand.Command, brand.Command, brand.Command)
+		a.say("This computer is not set up yet. Waiting for `%s up` (a new database), `%s join`, or the setup page (`%s setup`).", brand.Command, brand.Command, brand.Command)
 	}
 	for {
 		req, err := a.awaitSetup(ctx, reqs)
@@ -582,14 +582,14 @@ func (a *Agent) announceSetup(d *dashServer) {
 		// docker logs: there is no browser here and no window to keep
 		// open. The link works only from the host that publishes the port
 		// on its loopback (D52, D68).
-		a.say("This %s container is not in a cluster yet. Finish setting it up in a browser on the computer that runs it", kind)
+		a.say("This %s container is not set up yet. Finish setting it up in a browser on the computer that runs it", kind)
 		a.say("(its port %d must be published as -p 127.0.0.1:%d:%d). This link works once, for 2 minutes:", a.ctlPort, a.ctlPort, a.ctlPort)
 		a.say("\n  %s\n", link)
 		a.say("For a new link: docker exec CONTAINER %s dashboard   (CONTAINER is its --name, for example %s)", brand.Command, brand.Command)
 		return
 	}
 	opened := a.cfg.OpenLink != nil && a.cfg.OpenLink(link)
-	a.say("This computer is not in a cluster yet. Finish setting it up in your browser:")
+	a.say("This computer is not set up yet. Finish setting it up in your browser:")
 	if opened {
 		a.say("  The setup page is opening. If it does not, open this link on this computer")
 		a.say("  (it works once, for 2 minutes; `%s dashboard --data-dir %s` makes a new one):", brand.Command, quoteArg(a.node.StateDir))
@@ -675,6 +675,7 @@ func (a *Agent) attempt(req setupRequest) *Agent {
 
 func (b *Agent) share(a *Agent) {
 	b.lock, b.st, b.early, b.setup = a.lock, a.st, a.early, a.setup
+	b.inService = a.cfg.Service || a.inService
 }
 
 // ---- the setup routes ----
@@ -700,7 +701,7 @@ func (a *Agent) newSetupDash(s *sessionStore, reqs chan<- setupRequest) *dashSer
 	mux.HandleFunc("POST "+p+"/backups/check-destination", a.apiBackupCheckDestination) // the setup page's backup step (backup_jobs.go)
 	mux.HandleFunc("GET "+p+"/stream", d.apiSetupStream)
 	mux.HandleFunc(p+"/", func(w http.ResponseWriter, r *http.Request) {
-		writeErr(w, http.StatusConflict, "not_set_up", fmt.Sprintf("this computer is not in a cluster yet; finish the setup page first (or run `%s up` / `%s join`)", brand.Command, brand.Command), nil)
+		writeErr(w, http.StatusConflict, "not_set_up", fmt.Sprintf("this computer is not set up yet; finish the setup page first (or run `%s up` / `%s join`)", brand.Command, brand.Command), nil)
 	})
 	d.mux = mux
 	return d
@@ -738,7 +739,7 @@ func (d *dashServer) apiSetupStart(w http.ResponseWriter, r *http.Request, op st
 			return
 		}
 		if b.ClusterName != "" {
-			writeErr(w, http.StatusNotImplemented, "not_yet_available", "Naming the cluster is not available yet; leave the name empty.", nil)
+			writeErr(w, http.StatusNotImplemented, "not_yet_available", "Naming the database is not available yet; leave the name empty.", nil)
 			return
 		}
 		name, adv, req.mode = b.Name, b.Advertise, ModeUp
@@ -853,7 +854,7 @@ func validHost(h string) bool {
 func (d *dashServer) apiSetupReset(w http.ResponseWriter, r *http.Request) {
 	dir := d.a.clusterDir()
 	if has, _ := cluster.HasState(dir); has {
-		writeErr(w, http.StatusConflict, "not_failed", "this computer is a member of a cluster; there is nothing to start over", nil)
+		writeErr(w, http.StatusConflict, "not_failed", "this computer is part of a database; there is nothing to start over", nil)
 		return
 	}
 	if v := d.a.setup.view(""); v.State != "failed" {

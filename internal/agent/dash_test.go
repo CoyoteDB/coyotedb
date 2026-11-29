@@ -101,6 +101,7 @@ func TestSessionStorePublicAndBearerOnly(t *testing.T) {
 		{"GET", "/v1/status", false, false},
 		{"POST", "/v1/session/links", false, true},
 		{"GET", "/v1/conninfo", false, true},
+		{"GET", "/v1/conninfo/reader", false, true},
 		{"GET", "/v1/dev/status", false, true},
 		{"POST", "/v1/dev/switch", false, true},
 		{"POST", "/v1/app-password", false, false},
@@ -263,6 +264,35 @@ func TestStateEvents(t *testing.T) {
 			t.Errorf("planned %+v", e)
 		}
 	}
+	// B4: back from one copy, the copy that caught up is named.
+	oneCopyEnded := func(from, to cluster.State) *Event {
+		for _, e := range stateEvents(from, to, "automatic") {
+			if e.Kind == "one_copy_ended" {
+				return &e
+			}
+		}
+		return nil
+	}
+	from := prev.Clone()
+	from.StandbyEligible = false
+	if e := oneCopyEnded(from, prev); e == nil || e.Node != "node-b" || !strings.HasPrefix(e.Message, "node-b caught up") {
+		t.Errorf("two data computers: %+v", e)
+	}
+	// Three data computers: the one that came back into the sync set.
+	three := prev.Clone()
+	three.Members["c"] = cluster.Member{ID: "c", Name: "node-c", Role: cluster.RoleData}
+	three.Sync.Members = []string{"b", "c"}
+	from = three.Clone()
+	from.StandbyEligible = false
+	from.Sync.Members = []string{"b"}
+	if e := oneCopyEnded(from, three); e == nil || e.Node != "node-c" {
+		t.Errorf("three, c back: %+v", e)
+	}
+	// An unchanged sync set of two copies: no guess at a name.
+	from.Sync.Members = []string{"b", "c"}
+	if e := oneCopyEnded(from, three); e == nil || e.Node != "" {
+		t.Errorf("guessed %+v", e)
+	}
 	if evs := stateEvents(prev, prev, "automatic"); len(evs) != 0 {
 		t.Errorf("no change gave %+v", evs)
 	}
@@ -353,8 +383,28 @@ func TestExtendHealth(t *testing.T) {
 	s2 := s
 	s2.Cluster.LeaderID = ""
 	s2.Controller = nil
-	if h = extendHealth(st, s2, nil, now); h.FailoverCode != "no_quorum" {
+	if h = extendHealth(st, s2, nil, now); h.FailoverCode != "no_quorum" || h.Promote.Reason != "" {
 		t.Fatalf("no quorum: %+v", h)
+	}
+	// B1: two data nodes, no witness, the stopped main node was also the
+	// leader. The survivor sees no_quorum, and still gets the reason.
+	s3 := Status{Cluster: ClusterView{PrimaryName: "node-a"}, Nodes: []MemberView{
+		{ID: "a", Name: "node-a", Role: "data", Primary: true},
+		{ID: "b", Name: "node-b", Role: "data", This: true, Reachable: true},
+	}}
+	h = extendHealth(two, s3, nil, now)
+	if h.FailoverCode != "no_quorum" || h.Promote.Allowed || !strings.Contains(h.Promote.Reason, "Start node-a again") {
+		t.Fatalf("two nodes, leader gone: %+v", h)
+	}
+	// The main node answers (only the leader is gone): no reason.
+	s3.Nodes[0].Reachable = true
+	if h = extendHealth(two, s3, nil, now); h.Promote.Reason != "" {
+		t.Fatalf("main answers: %+v", h)
+	}
+	// Three members: not the two-computer case.
+	s3.Nodes[0].Reachable = false
+	if h = extendHealth(st, s3, nil, now); h.Promote.Reason != "" {
+		t.Fatalf("with a witness: %+v", h)
 	}
 	// Writes waiting, degrade countdown; strict has no countdown.
 	s.Controller = ctl(controller.View{LeaseHealthy: true, WritesWaiting: true, WritesWaitingFor: 10 * time.Second})

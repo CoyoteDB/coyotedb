@@ -7,7 +7,7 @@ import type { Connection } from '../api/types';
 import * as I from '../components/icons';
 import { A, Busy, CodeBlock, ConfirmDialog, CopyButton, Notice, toast } from '../components/ui';
 import { hasFeature } from '../lib/features';
-import { agentBlock, CA_FILENAME, CA_PLACEHOLDER, PASSWORD_PLACEHOLDER, partsFor, singleHostUrl, snippets, url } from '../lib/snippets';
+import { agentBlock, CA_FILENAME, CA_PLACEHOLDER, hostPort, PASSWORD_PLACEHOLDER, partsFor, singleHost, singleHostUrl, snippets, timeoutsOf, url } from '../lib/snippets';
 import { useStore } from '../lib/store';
 import { store } from '../state';
 
@@ -72,8 +72,8 @@ export function Connect() {
     <div class="page-head">
       <h1>Connect your app</h1>
       <p>
-        CoyoteDB is regular PostgreSQL 18: any Postgres driver, ORM or tool works. Connect to <strong>any</strong> of your computers — each one passes the connection to the
-        main node, wherever it is right now.
+        CoyoteDB is regular PostgreSQL 18: any Postgres driver, ORM or tool works. Connect to <strong>any</strong> of your computers: each one passes the connection to the
+        main computer, wherever it is right now.
       </p>
     </div>
   );
@@ -143,6 +143,9 @@ export function Connect() {
     try {
       const r = await api.newAppPassword();
       setPassword(r.password);
+      // The agent's own string carries its timeouts (D75): use them.
+      const t = timeoutsOf(r.url);
+      setConn((c) => (c ? { ...c, connect_timeout: t.connect_timeout ?? c.connect_timeout, tcp_user_timeout: t.tcp_user_timeout ?? c.tcp_user_timeout } : c));
       setFresh(true);
       setAskNew(false);
       toast('New password made. Update your apps with it.');
@@ -223,7 +226,7 @@ export function Connect() {
         {canNewPassword && (
           <>
             <hr class="divider" />
-            <div class="switch-row">
+            <div class="switch-row stack-sm">
               <div>
                 <div style={{ fontWeight: 500 }}>Make a new password</div>
                 <p class="hint" style={{ margin: '4px 0 0', color: 'var(--muted)' }}>
@@ -265,12 +268,13 @@ export function Connect() {
           {cur.singleHostOnly && hosts.length > 1 && (
             <div style={{ marginTop: '12px' }}>
               <Notice kind="info" title="This driver takes one address">
-                <p>It connects through the first computer only.{cur.id === 'prisma' ? ' Use the address shown in the comment above.' : ' Set DATABASE_URL to:'}</p>
-                {cur.id !== 'prisma' && (
-                  <CodeBlock code={singleHostUrl(parts)} what="single-host connection string">
-                    <Highlight code={singleHostUrl(parts)} />
-                  </CodeBlock>
-                )}
+                <p>
+                  It connects through <code>{hostPort(singleHost(parts))}</code>, which passes the connection to the main computer wherever it is. Where a driver allows it,
+                  listing all computers is better: then your app also connects while that one is off. Set DATABASE_URL to:
+                </p>
+                <CodeBlock code={singleHostUrl(parts)} what="single-host connection string">
+                  <Highlight code={singleHostUrl(parts)} />
+                </CodeBlock>
               </Notice>
             </div>
           )}
@@ -284,7 +288,7 @@ export function Connect() {
           <Highlight code={agentBlock(parts, clusterLabel)} />
         </CodeBlock>
         <p class="muted small" style={{ marginTop: '12px', marginBottom: 0 }}>
-          A direct connection for agents (MCP) arrives in a later version: see <A href="/agents">Coding agents</A>.
+          To let a coding agent look at the database itself (status, tables, read-only questions), see <A href="/agents">Coding agents</A>.
         </p>
       </section>
 

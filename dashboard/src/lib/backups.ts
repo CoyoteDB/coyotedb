@@ -26,6 +26,23 @@ export function backupHeadline(s: BackupStatus | undefined | null, now: Date = n
   return { tone: 'ok', title: 'Backups are on and working.', short: 'Healthy' };
 }
 
+/** Backups need a look (backupHeadline "attention"), in one sentence with its date in the page's style. */
+export function backupIssue(b: BackupStatus, now: Date = new Date()): string {
+  const failing = b.archive?.failing_since;
+  if (b.gap && !b.gap.closed) return `changes have not been saved since ${stamp(b.gap.at, now)}.`;
+  if (failing) return `saving changes has failed since ${stamp(failing, now)}.`;
+  const t = (b.problem ?? '').replace(/^Backups:\s*/, '').trim();
+  if (!t) return 'the last backup step did not work.';
+  return t.charAt(0).toLowerCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.');
+}
+
+/** What to do when backups need a look, for the kind of place they go. */
+export function backupNextStep(b: BackupStatus): string {
+  return b.destination?.kind === 's3'
+    ? 'Check that this computer can reach the cloud storage and that its keys still work, or choose another place below.'
+    : 'Check that the drive with the backup folder is plugged in and has free space, or choose another place below.';
+}
+
 /** What "off" costs, in one line (setup step, page, overview). */
 export const OFF_CONSEQUENCE = 'Nothing is saved, so a deleted table or a bad change cannot be undone.';
 

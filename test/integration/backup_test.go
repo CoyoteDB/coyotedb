@@ -121,7 +121,7 @@ func TestBackupPointInTimeRestore(t *testing.T) {
 	}
 	r := newCNode(t, root, "restored")
 	out = a.mustCLI("backup", "restore", "--into", r.dir, "--to", target.Format(time.RFC3339Nano))
-	if !strings.Contains(out, "Restored into "+r.dir) || !strings.Contains(out, "Nothing in the running cluster was changed") {
+	if !strings.Contains(out, "Restored into "+r.dir) || !strings.Contains(out, "Nothing in the running database was changed") {
 		t.Fatalf("restore: %s", out)
 	}
 	t.Logf("restore said:\n%s", out)

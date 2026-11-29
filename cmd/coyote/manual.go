@@ -234,7 +234,7 @@ func (u *upRun) run(ctx context.Context) error {
 	u.say("  Connect:   %s", pg.ConnString(u.port, "", false))
 	u.say("  Password:  %s conninfo --data-dir %s", brand.Command, quoteArg(u.node.StateDir))
 	u.say("  Logs:      %s", u.node.LogDir())
-	u.say("Press Ctrl-C to stop.")
+	u.say("Keep this window open: closing it (or Ctrl-C) stops the database on this computer.")
 	u.log.Info("ready", "postgres_pid", srv.PID(), "port", u.port)
 
 	var runErr error

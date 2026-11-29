@@ -414,7 +414,7 @@ func TestM8MainKilledDuringRestore(t *testing.T) {
 		}
 	})
 	waitFor(t, 5*time.Minute, "the restore to start", func() bool {
-		return strings.Contains(out.String(), "Copying into the cluster")
+		return strings.Contains(out.String(), "Copying into CoyoteDB")
 	})
 	noPasswordInPS(t)
 	// Data is going in: the staging database is being filled on a.

@@ -46,14 +46,14 @@ func (a *Agent) reservePorts() (*localPorts, error) {
 	if p.cluster, err = cluster.Listen(a.cfg.Timing, a.listen); err != nil {
 		_, port, _ := net.SplitHostPort(a.listen)
 		n, _ := strconv.Atoi(port)
-		return fail(&ExitError{Code: 1, Msg: portMsg(n, "the cluster port ("+a.listen+")", "--listen HOST:PORT", err), Cause: err})
+		return fail(&ExitError{Code: 1, Msg: portMsg(n, "where the computers talk to each other (the cluster port, "+a.listen+")", "--listen HOST:PORT", err), Cause: err})
 	}
 	if a.role != cluster.RoleData {
 		return p, nil
 	}
 	if p.client, err = net.Listen("tcp", a.proxyListen()); err != nil {
 		if addrInUse(err) {
-			return fail(&ExitError{Code: 1, Msg: portInUseMessage(a.clientPort), Cause: err})
+			return fail(&ExitError{Code: 1, Msg: portInUseMessage(a.clientPort, a.ownPorts()...), Cause: err})
 		}
 		return fail(fmt.Errorf("open the client port %s: %w", a.proxyListen(), err))
 	}
@@ -116,7 +116,7 @@ func (a *Agent) checkPGPort() error {
 
 func portMsg(port int, what, flag string, err error) string {
 	if addrInUse(err) {
-		return fmt.Sprintf("Port %d, %s, is already in use on this machine. Nothing was changed. Free it, or pick another port with %s.", port, what, flag)
+		return fmt.Sprintf("Port %d, %s, is already in use by another program on this computer. Nothing was changed. Stop that program, or pick another port with %s.", port, what, flag)
 	}
 	return fmt.Sprintf("Could not open port %d, %s: %v. Nothing was changed. Pick another port with %s.", port, what, err, flag)
 }

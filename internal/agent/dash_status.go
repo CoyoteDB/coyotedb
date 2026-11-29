@@ -76,7 +76,9 @@ type Switching struct {
 }
 
 // PromoteInfo: whether a forced promote of this node is offered. It never
-// is: there is no forced promote in the program yet (D36).
+// is: there is no forced promote in the program yet (D36). Reason says why
+// in plain words whenever the main node of a two-data-node cluster without
+// a witness is gone.
 type PromoteInfo struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason,omitempty"`
@@ -187,13 +189,13 @@ func eligibility(st cluster.State, n MemberView) (bool, string) {
 	case !n.Reachable:
 		return false, "It is not responding."
 	case !st.StandbyEligible:
-		return false, "The cluster is running on one copy: wait until the copies have caught up."
+		return false, "The database is running on one copy: wait until the copies have caught up."
 	case !slices.Contains(st.Sync.Members, n.ID):
 		return false, "It is not a full copy yet: it is still catching up."
 	case n.Report == nil || n.Report.PG == nil || !n.Report.PG.Running || n.Report.PG.Role != "standby" || n.Report.Marker != "":
 		return false, "It is not running as a healthy copy right now."
 	case !strings.HasPrefix(n.Replication, "streaming"):
-		return false, "It is not connected to the main node."
+		return false, "It is not connected to the main computer."
 	}
 	return true, ""
 }
@@ -229,10 +231,34 @@ func extendHealth(st cluster.State, s Status, planned *Switching, now time.Time)
 			Step: "waiting_lease", TakeoverInMS: &left}
 	}
 	h.Promote = PromoteInfo{Allowed: false}
-	if twoNodes && h.FailoverCode == "two_nodes" {
-		h.Promote.Reason = "Making a computer the main node by force is not available yet."
+	// Two data nodes and no witness, the main one gone: nobody takes over
+	// by itself. The controller says so (two_nodes) only where a leader
+	// runs; when the stopped main node was also the leader, this node
+	// sees no_quorum instead, and the reason must be filled all the same
+	// (audit B1).
+	if twoNodes && (h.FailoverCode == "two_nodes" || mainGone(s)) {
+		h.Promote.Reason = promoteNotBuilt(s.Cluster.PrimaryName)
 	}
 	return h
+}
+
+// mainGone: the main node is another node and does not answer this one.
+func mainGone(s Status) bool {
+	for _, n := range s.Nodes {
+		if n.Primary {
+			return !n.This && !n.Reachable
+		}
+	}
+	return false
+}
+
+// promoteNotBuilt is promote.reason while a forced promote is not built:
+// what is true, and what brings the database back.
+func promoteNotBuilt(main string) string {
+	if main == "" {
+		main = "the main computer"
+	}
+	return fmt.Sprintf("Switching over by hand while %s is off is not available yet. Start %s again: the database comes back by itself, with every saved write.", main, main)
 }
 
 // ---- activity ----

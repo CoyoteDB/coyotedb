@@ -24,7 +24,7 @@ export function LoadingPage() {
         <div class="skeleton" style={{ height: '44px', width: '70%' }} />
         <div class="skeleton" style={{ height: '18px', width: '90%' }} />
         <div class="skeleton" style={{ height: '18px', width: '60%' }} />
-        <span class="visually-hidden">Loading the dashboard…</span>
+        <span class="visually-hidden">Loading the control panel…</span>
       </div>
     </Frame>
   );
@@ -36,7 +36,7 @@ export function SignInPage() {
   const hadSession = useStore(store, (s) => s.status !== null || s.setup !== null);
   return (
     <Frame>
-      <h1>{conn === 'signin_failed' ? 'That link did not work' : hadSession ? 'Your session ended' : 'Open the dashboard from CoyoteDB'}</h1>
+      <h1>{conn === 'signin_failed' ? 'That link did not work' : hadSession ? 'Your session ended' : 'Open the control panel from CoyoteDB'}</h1>
       {conn === 'signin_failed' ? (
         <Notice kind="warn">
           <p>{err}</p>
@@ -44,8 +44,8 @@ export function SignInPage() {
       ) : (
         <p class="lede">
           {hadSession
-            ? 'For safety, a dashboard session lasts at most a day, and ends when CoyoteDB restarts.'
-            : 'For safety, the dashboard only opens from a one-time link that CoyoteDB makes for you.'}
+            ? 'For safety, a control panel session lasts at most a day, and ends when CoyoteDB restarts.'
+            : 'For safety, the control panel only opens from a one-time link that CoyoteDB makes for you.'}
         </p>
       )}
       <p style={{ marginTop: '24px' }}>On this computer, open a terminal and run:</p>
@@ -92,7 +92,7 @@ export function LeftPage() {
       <p class="lede">
         Its database is stopped. The data it had is still on this computer{setup?.removed_reason ? ` (${setup.removed_reason})` : ''}.
       </p>
-      <p>You can set this computer up again: start a new database, or join a cluster with an invite code. The old data is moved aside, not deleted.</p>
+      <p>You can set this computer up again: start a new database, or join one with an invite code. The old data is moved aside, not deleted.</p>
       {err && (
         <Notice kind="bad" role="alert">
           <p>{err}</p>

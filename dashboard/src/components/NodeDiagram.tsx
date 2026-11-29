@@ -35,7 +35,7 @@ function roleWord(n: NodeSummary): string {
   if (n.condition === 'rejoining') return 'Catching up';
   if (n.condition === 'needs_reclone') return 'Needs fresh copy';
   if (n.condition === 'behind') return 'Not following';
-  return n.kind === 'main' ? 'Main node' : n.kind === 'copy' ? 'Copy' : 'Witness';
+  return n.kind === 'main' ? 'Main computer' : n.kind === 'copy' ? 'Copy' : 'Witness';
 }
 
 export function NodeDiagram({ summary }: { summary: HealthSummary }) {
@@ -140,7 +140,7 @@ export function NodeDiagram({ summary }: { summary: HealthSummary }) {
       </svg>
       <ul class="diagram-legend" aria-hidden="true">
         <li>
-          <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--accent)" /></svg>Main node
+          <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--accent)" /></svg>Main computer
         </li>
         <li>
           <svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="var(--ink)" /></svg>Copy

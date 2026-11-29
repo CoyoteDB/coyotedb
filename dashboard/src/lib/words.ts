@@ -2,38 +2,45 @@
 import type { ActivityEvent, Role, Step, StepId } from '../api/types';
 import { bytes } from './format';
 
+/** Kinds whose sentence names a computer; without one, the agent's own sentence is used (B4). */
+const NAMED = new Set<ActivityEvent['kind']>([
+  'cluster_created', 'member_joined', 'member_left', 'member_removed', 'member_renamed', 'node_unreachable', 'node_back', 'switch_started', 'switch_failed',
+  'main_changed', 'forced_promote', 'one_copy_started', 'copy_started', 'copy_finished', 'needs_reclone', 'agent_started',
+]);
+
 export function eventText(e: ActivityEvent): string {
-  const n = e.node ?? 'A computer';
+  const n = e.node ?? '';
+  if (!n && NAMED.has(e.kind)) return e.message.replace(/\.$/, '');
   switch (e.kind) {
     case 'cluster_created':
       return `${n} started a new database`;
     case 'member_joined':
       return e.role === 'witness' ? `${n} joined as a witness` : `${n} joined and is copying the data`;
     case 'member_left':
-      return `${n} left the cluster`;
+      return `${n} left the database`;
     case 'member_removed':
-      return `${n} was removed from the cluster`;
+      return `${n} was removed from the database`;
     case 'member_renamed':
-      return `${e.from ?? 'A computer'} is now called ${n}`;
+      return e.from ? `${e.from} is now called ${n}` : `A computer is now called ${n}`;
     case 'node_unreachable':
       return `${n} stopped responding`;
     case 'node_back':
       return `${n} is responding again`;
     case 'switch_started':
-      return `Switch-over started: ${e.from ?? '?'} → ${n}`;
+      return e.from ? `Switch-over started: ${e.from} → ${n}` : `Switch-over to ${n} started`;
     case 'switch_failed':
       return `Switch-over to ${n} did not happen; nothing changed`;
     case 'main_changed': {
       const why =
-        e.reason === 'planned' ? ' (planned switch-over)' : e.reason === 'automatic' ? (e.from ? ` (${e.from} stopped responding)` : ' (automatic)') : e.reason === 'forced' ? ' (forced by you)' : '';
-      return `${n} became the main node${why}`;
+        e.reason === 'planned' ? ' (planned switch-over)' : e.reason === 'automatic' ? (e.from ? ` (${e.from} stopped responding)` : ' (took over by itself)') : e.reason === 'forced' ? ' (forced by you)' : '';
+      return `${n} became the main computer${why}`;
     }
     case 'forced_promote':
-      return `${n} was made the main node by hand`;
+      return `${n} was made the main computer by hand`;
     case 'one_copy_started':
       return `Running on one copy: data is only on ${n}`;
     case 'one_copy_ended':
-      return `Back to two copies: ${n} caught up`;
+      return n ? `Back to more than one copy: ${n} caught up` : 'Back to more than one copy: writes are saved on more than one computer again';
     case 'writes_blocked':
       return `Writes are waiting for a copy`;
     case 'writes_resumed':
@@ -45,7 +52,7 @@ export function eventText(e: ActivityEvent): string {
     case 'needs_reclone':
       return `${n} was away too long and will copy the data again`;
     case 'invite_created':
-      return e.role === 'witness' ? 'An invite code for a witness was created' : 'An invite code for a computer was created';
+      return e.role === 'witness' ? 'An invite code for a witness was made' : 'An invite code was made';
     case 'invite_cancelled':
       return 'An invite code was cancelled';
     case 'settings_changed':
@@ -57,7 +64,7 @@ export function eventText(e: ActivityEvent): string {
 }
 
 const STEP_LABEL: Record<StepId, string> = {
-  contact: 'Contacting the cluster',
+  contact: 'Contacting your other computers',
   download: 'Downloading PostgreSQL',
   verify: 'Checking the download',
   prepare: 'Preparing the database',
@@ -109,13 +116,45 @@ export function sanitizeName(s: string): string {
   return out || 'node';
 }
 
-export const ROLE_WORD: Record<'main' | 'copy' | 'witness', string> = { main: 'Main node', copy: 'Copy', witness: 'Witness' };
+export const ROLE_WORD: Record<'main' | 'copy' | 'witness', string> = { main: 'Main computer', copy: 'Copy', witness: 'Witness' };
 
 /** Plain explanation of a word, shown on first use. */
 export const GLOSSARY = {
-  main: 'The main node is the computer that takes the writes right now. Any computer can become it.',
-  copy: 'A copy is a computer that follows the main node live, so it can take over.',
-  witness: 'A witness holds no data. It only helps the others agree on who is main, so switch-over can be automatic.',
+  main: 'The main computer is the one that takes the writes right now. Any data computer can become it.',
+  copy: 'A copy is a computer that follows the main computer live, so it can take over.',
+  witness: 'A witness holds no data; it only helps the others agree, so a copy can take over by itself.',
   invite: 'An invite code lets one more computer join. It works once and expires.',
   switch: 'A switch-over moves the main role to another computer.',
 } as const;
+
+/** A blip shorter than this (stopped and back, waiting and flowing) is left out of Activity. */
+export const BLIP_MS = 10_000;
+
+/**
+ * Activity without blips: a computer that stopped responding and was back
+ * within BLIP_MS, and writes that waited for less than that (a joining copy
+ * reconnecting, for example). Order is kept.
+ */
+export function withoutBlips(events: ActivityEvent[]): ActivityEvent[] {
+  const pairs: [string, string, (e: ActivityEvent) => string][] = [
+    ['node_unreachable', 'node_back', (e) => e.node ?? ''],
+    ['writes_blocked', 'writes_resumed', () => ''],
+  ];
+  const hide = new Set<string>();
+  const byTime = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
+  for (const [down, up, key] of pairs) {
+    const open = new Map<string, ActivityEvent>();
+    for (const e of byTime) {
+      if (e.kind === down) open.set(key(e), e);
+      else if (e.kind === up) {
+        const d = open.get(key(e));
+        open.delete(key(e));
+        if (d && Date.parse(e.at) - Date.parse(d.at) < BLIP_MS) {
+          hide.add(d.id);
+          hide.add(e.id);
+        }
+      }
+    }
+  }
+  return events.filter((e) => !hide.has(e.id));
+}

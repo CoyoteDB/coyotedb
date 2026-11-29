@@ -155,11 +155,11 @@ func TestPGMinorRollingUpdate(t *testing.T) {
 	// 2. A planned switch to an updated copy. The old main node still
 	// runs the older PostgreSQL: it does not copy the new main node, it
 	// waits (database stopped) for its update.
-	if out := a.mustCLI("switch", "--to", "node-b"); !strings.Contains(out, "node-b is now the main node") || !strings.Contains(out, "node-a runs an older PostgreSQL ("+oldV+")") {
+	if out := a.mustCLI("switch", "--to", "node-b"); !strings.Contains(out, "node-b is now the main computer") || !strings.Contains(out, "node-a runs an older PostgreSQL ("+oldV+")") {
 		t.Fatalf("switch: %s", out)
 	}
 	waitFor(t, 2*time.Minute, "node-b main", func() bool { return b.isPrimary() })
-	a.waitOut("A copy must run the same or a newer PostgreSQL than the main node", 2*time.Minute)
+	a.waitOut("A copy must run the same or a newer PostgreSQL than the main computer", 2*time.Minute)
 	if a.isStreaming() {
 		t.Fatal("node-a (older PostgreSQL) copies the newer main node")
 	}

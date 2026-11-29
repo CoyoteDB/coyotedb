@@ -2,7 +2,7 @@
 // the same-system rule explained before anything else.
 import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError, errorMessage } from '../api/client';
-import type { InviteResponse, OpenInvite, Role } from '../api/types';
+import type { InviteResponse, OpenInvite, Role, Status } from '../api/types';
 import * as I from '../components/icons';
 import { DockerJoinSteps } from '../components/DockerJoin';
 import { Busy, CodeBlock, ConfirmDialog, CopyButton, Notice, toast, useNow } from '../components/ui';
@@ -56,7 +56,7 @@ export function AddComputer() {
       setInvite(inv);
       void loadOpen();
     } catch (e) {
-      setErr(e instanceof ApiError && (e.code === 'no_leader' || e.code === 'not_leader') ? 'An invite needs a majority of your computers to be reachable, and right now they are not. Bring them back first.' : errorMessage(e));
+      setErr(e instanceof ApiError && (e.code === 'no_leader' || e.code === 'not_leader') ? noLeaderText(status) : errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -72,6 +72,14 @@ export function AddComputer() {
         <p>Make an invite code here, then use it on the new computer. Each code works once and expires.</p>
       </div>
 
+      {status?.cluster.stale && (
+        <div style={{ marginBottom: '20px' }}>
+          <Notice kind="warn" title="Not possible right now">
+            <p>{noLeaderText(status)}</p>
+          </Notice>
+        </div>
+      )}
+
       <section class="panel" aria-labelledby="kind-h">
         <h2 id="kind-h" class="section-title">What kind of computer?</h2>
         <fieldset style={{ border: 0, padding: 0, margin: '12px 0 0' }}>
@@ -83,7 +91,7 @@ export function AddComputer() {
                 Data computer {!recommendWitness && <span class="tag">Recommended</span>}
               </span>
               <div class="c-body">
-                Keeps a full, live copy and can become the main node.
+                Keeps a full, live copy and can become the main computer.
                 <p class="muted small">
                   {platform
                     ? `Must run ${platformLabel(platform)}, like the others.`
@@ -97,7 +105,7 @@ export function AddComputer() {
                 Witness {recommendWitness && <span class="tag">Recommended</span>}
               </span>
               <div class="c-body">
-                Holds no data; it only helps the others agree, so switch-over happens by itself. A small always-on computer, like a Raspberry Pi or a home server, is ideal.
+                Holds no data; it only helps the others agree, so a copy takes over by itself. A small always-on computer, like a Raspberry Pi or a home server, is ideal.
                 <p class="muted small">Can run any system: Windows, macOS or Linux.</p>
               </div>
             </label>
@@ -169,7 +177,7 @@ export function AddComputer() {
             <div>
               <span class="label">Easiest</span>
               <p class="ink2" style={{ marginTop: '6px' }}>
-                Install CoyoteDB, open its dashboard, choose <strong>Join with an invite code</strong> and paste the code. Pick “{invRole === 'witness' ? 'A witness' : 'A data computer'}”.
+                Install CoyoteDB, run <code>coyote setup</code> to open its setup page, choose <strong>Join with an invite code</strong> and paste the code. Pick “{invRole === 'witness' ? 'A witness' : 'A data computer'}”.
               </p>
             </div>
             <div>
@@ -259,6 +267,13 @@ export function AddComputer() {
       </ConfirmDialog>
     </>
   );
+}
+
+/** Why no invite can be made now, and what to do (it needs the computers to agree). */
+function noLeaderText(status: Status | null): string {
+  const main = status?.nodes.find((n) => n.primary);
+  if (main && !main.reachable && !main.this) return `Making an invite code needs ${main.name}, the main computer, to be running. Start ${main.name} again first, then come back here.`;
+  return 'Making an invite code needs most of your computers to be reachable, and right now they are not. Bring them back first, then come back here.';
 }
 
 /** Plain words for a cancel that did not go through, each with what to do next. */

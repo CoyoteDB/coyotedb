@@ -214,7 +214,7 @@ func stateEvents(prev, cur cluster.State, switchKind string) []Event {
 				what = "a witness"
 			}
 			out = append(out, Event{Kind: "member_joined", Severity: "good", Node: m.Name, Role: string(m.Role),
-				Message: fmt.Sprintf("%s joined the cluster as %s.", m.Name, what)})
+				Message: fmt.Sprintf("%s joined the database as %s.", m.Name, what)})
 		case old.Name != m.Name:
 			out = append(out, Event{Kind: "member_renamed", Severity: "info", Node: m.Name, From: old.Name,
 				Message: fmt.Sprintf("%s is now called %s.", old.Name, m.Name)})
@@ -236,14 +236,14 @@ func stateEvents(prev, cur cluster.State, switchKind string) []Event {
 		switch {
 		case forced:
 			out = append(out, Event{Kind: "forced_promote", Severity: "warning", Node: to, From: from, Reason: "forced",
-				Message: fmt.Sprintf("%s was made the main node by force.", to)})
+				Message: fmt.Sprintf("%s was made the main computer by force.", to)})
 		case from == "":
 			out = append(out, Event{Kind: "main_changed", Severity: "good", Node: to, Reason: switchKind,
-				Message: fmt.Sprintf("%s is the main node.", to)})
+				Message: fmt.Sprintf("%s is the main computer.", to)})
 		default:
-			sev, msg := "warning", fmt.Sprintf("%s became the main node (%s stopped responding).", to, from)
+			sev, msg := "warning", fmt.Sprintf("%s became the main computer (%s stopped responding).", to, from)
 			if switchKind == "planned" {
-				sev, msg = "info", fmt.Sprintf("%s became the main node, as asked (it was %s).", to, from)
+				sev, msg = "info", fmt.Sprintf("%s became the main computer, as asked (it was %s).", to, from)
 			}
 			out = append(out, Event{Kind: "main_changed", Severity: sev, Node: to, From: from, Reason: switchKind, Message: msg})
 		}
@@ -253,8 +253,27 @@ func stateEvents(prev, cur cluster.State, switchKind string) []Event {
 			out = append(out, Event{Kind: "one_copy_started", Severity: "warning", Node: name(cur, cur.PrimaryID),
 				Message: fmt.Sprintf("Running on one copy: new writes are saved on %s only.", name(cur, cur.PrimaryID))})
 		} else {
-			out = append(out, Event{Kind: "one_copy_ended", Severity: "good",
-				Message: "Writes are saved on more than one computer again."})
+			// Name the copy that caught up when it is one (audit B4).
+			var back, copies []string
+			for _, id := range cur.Sync.Members {
+				if id != cur.PrimaryID && !slices.Contains(prev.Sync.Members, id) {
+					back = append(back, name(cur, id))
+				}
+			}
+			for _, m := range cur.DataMembers() {
+				if m.ID != cur.PrimaryID {
+					copies = append(copies, m.Name)
+				}
+			}
+			if len(back) == 0 && len(copies) == 1 {
+				back = copies // two data computers: the copy is the one
+			}
+			e := Event{Kind: "one_copy_ended", Severity: "good", Message: "Writes are saved on more than one computer again."}
+			if len(back) == 1 && back[0] != "" {
+				e.Node = back[0]
+				e.Message = fmt.Sprintf("%s caught up: writes are saved on more than one computer again.", back[0])
+			}
+			out = append(out, e)
 		}
 	}
 	if prev.ClusterID != "" && prev.Settings != cur.Settings {

@@ -36,38 +36,14 @@ func (l *listFlag) Set(v string) error {
 	return nil
 }
 
-func migrateUsage(w io.Writer) {
-	fmt.Fprintf(w, `Usage: %[1]s migrate [options]           (asks for the connection string)
-       COYOTE_MIGRATE_SOURCE=<connection string> %[1]s migrate [options]
-       %[1]s migrate --live | --status | --cutover | --cancel
-
-Copies an existing PostgreSQL database (12 or newer: Supabase, Neon, RDS,
-Heroku, another server, a laptop) into this cluster. The source is only
-read. The copy is checked table by table against the source before it is
-switched in; if anything goes wrong, the cluster's database is unchanged
-and the command can simply be run again.
-
-The connection string (postgresql://user:password@host:5432/dbname) is read
-from COYOTE_MIGRATE_SOURCE, or typed or piped in when the command asks, so
-the password never shows in the list of running programs. Giving it as an
-argument also works, but other users of this computer can see it then.
-
-A live copy (--live) keeps the copy in step with the source while your app
-runs, until --cutover switches it in with only a short stop. It needs
-wal_level = logical on the source and runs on the main node's computer.
-
-Options:
-`, brand.Command)
-}
-
 func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { migrateUsage(stderr); fs.PrintDefaults() }
+	fs.Usage = func() { fmt.Fprint(stderr, migrateHelp()) }
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
-	database := fs.String("database", pg.AppDatabase, "the cluster database that receives the copy (created if missing)")
-	dryRun := fs.Bool("dry-run", false, "only check the source and the cluster and report; copy nothing")
+	database := fs.String("database", pg.AppDatabase, "the database that receives the copy (created if missing)")
+	dryRun := fs.Bool("dry-run", false, "only check the source and CoyoteDB and report; copy nothing")
 	replace := fs.Bool("replace", false, "replace the contents of a database that is not empty (asks first)")
 	yes := fs.Bool("yes", false, "answer the questions with yes (for scripts)")
 	keepGoing := fs.Bool("keep-going", false, "switch the copy in even if some non-table parts (for example a policy or trigger) could not be created; they are listed")
@@ -76,7 +52,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	live := fs.Bool("live", false, "start a live copy that follows the source until --cutover")
 	status := fs.Bool("status", false, "show how the live copy is doing")
 	cutover := fs.Bool("cutover", false, "finish the live copy and switch it in (stop your app's writes first)")
-	cancelLive := fs.Bool("cancel", false, "stop and remove the live copy (the cluster's database is not touched)")
+	cancelLive := fs.Bool("cancel", false, "stop and remove the live copy (your CoyoteDB database is not touched)")
 	var excl, skip listFlag
 	fs.Var(&excl, "exclude-schema", "leave a schema out (may be repeated)")
 	fs.Var(&skip, "skip-extension", "leave an extension out (may be repeated); anything that uses it fails to copy")
@@ -138,7 +114,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		return apiFail(stderr, node, err)
 	}
 	if ci.Pending {
-		fmt.Fprintf(stderr, "The cluster is not ready yet: %s.\n", ci.Note)
+		fmt.Fprintf(stderr, "CoyoteDB is not ready yet: %s. Try again in a moment.\n", ci.Note)
 		return 1
 	}
 	mainNode := func(ctx context.Context) (migrate.MainNode, error) {
@@ -147,7 +123,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 			return migrate.MainNode{}, err
 		}
 		if st.Cluster.PrimaryName == "" {
-			return migrate.MainNode{}, errors.New("the cluster has no main node right now")
+			return migrate.MainNode{}, errors.New("no computer is the main one right now")
 		}
 		return migrate.MainNode{Name: st.Cluster.PrimaryName, Epoch: st.Cluster.Epoch}, nil
 	}
@@ -185,8 +161,12 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	if err := os.MkdirAll(node.LogDir(), 0o700); err == nil {
 		logPath = filepath.Join(node.LogDir(), "migrate-"+time.Now().Format("20060102-150405")+".log")
 		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			// The tools' output goes to the log scrubbed of the source's
+			// password (D72), whatever form a message quotes it in.
+			rw := migrate.NewRedactWriter(f, migrate.Redactor(source))
 			defer f.Close()
-			logW = f
+			defer rw.Close()
+			logW = rw
 		} else {
 			logPath = ""
 		}
@@ -213,7 +193,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		},
 		Install: inst, Jobs: *jobs, DryRun: *dryRun, Replace: *replace, KeepGoing: *keepGoing,
 		ExcludeSchemas: excl, SkipExtensions: skip, WorkDir: *workDir, Live: *live,
-		Out: stdout, Confirm: confirm, Log: logW,
+		Out: stdout, Confirm: confirm, Log: logW, Who: brand.Command + " migrate on " + migrateHost(node),
 	}
 	var res *migrate.Result
 	switch {
@@ -246,9 +226,20 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Connection string for your app:")
 	fmt.Fprintln(stdout, res.URL)
-	fmt.Fprintf(stderr, "\nUser %s, database %s, TLS required. Any of the hosts works: each one passes the connection to the main node.\n"+
-		"On another machine, copy %s there and point sslrootcert at it.\n", ci.User, res.Database, ci.CAFile)
+	fmt.Fprintf(stderr, "\nUser %s, database %s, TLS required. Any of the computers in it works: each one passes the connection to the main computer.\n"+
+		"For an app on another computer, copy %s there and point sslrootcert at it.\n", ci.User, res.Database, ci.CAFile)
 	return 0
+}
+
+// migrateHost names this node for the cluster's move lock (D72).
+func migrateHost(node pg.Node) string {
+	if info, err := node.ReadInfo(); err == nil && info.Name != "" {
+		return info.Name
+	}
+	if h, err := os.Hostname(); err == nil {
+		return h
+	}
+	return "this computer"
 }
 
 // isTerminal reports whether f is an interactive terminal: a character

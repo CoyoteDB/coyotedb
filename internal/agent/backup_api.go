@@ -265,7 +265,7 @@ func (d *dashServer) backupRoutes(mux *http.ServeMux, p string) {
 	member := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if a.cn == nil {
-				writeErr(w, http.StatusConflict, "not_set_up", "this computer is not in a cluster yet", nil)
+				writeErr(w, http.StatusConflict, "not_set_up", "this computer is not set up yet", nil)
 				return
 			}
 			h(w, r)
@@ -291,7 +291,7 @@ func (a *Agent) apiBackups(w http.ResponseWriter, r *http.Request) {
 	bs := st.EffectiveBackup()
 	view := a.backupView()
 	if view == nil {
-		writeErr(w, http.StatusConflict, "not_data_node", "This node holds no data; ask a data node.", nil)
+		writeErr(w, http.StatusConflict, "not_data_node", "This computer is a witness and holds no data; ask a data computer.", nil)
 		return
 	}
 	cfg := a.backupConfig(bs, st)
@@ -372,7 +372,7 @@ func (a *Agent) apiBackupNow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(nodes) == 0 {
-		writeErr(w, http.StatusConflict, "no_backup_node", "No data node could start a backup now.", nil)
+		writeErr(w, http.StatusConflict, "no_backup_node", "No data computer could start a backup now.", nil)
 		return
 	}
 	control.WriteJSON(w, http.StatusAccepted, BackupNowResult{Message: "Full backup started on " + strings.Join(nodes, ", ") + ".", Nodes: nodes})
@@ -522,7 +522,7 @@ func backupWriteErr(w http.ResponseWriter, err error) {
 // rpcBackupNow is the "backup_now" agent RPC.
 func (a *Agent) rpcBackupNow(_ context.Context, _ json.RawMessage) (any, error) {
 	if a.role != cluster.RoleData || !a.backupNow() {
-		return nil, errors.New("this node cannot take a backup now")
+		return nil, errors.New("this computer cannot take a backup now")
 	}
 	return nil, nil
 }

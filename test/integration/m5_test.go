@@ -5,14 +5,17 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,4 +287,192 @@ func TestM5SetAddress(t *testing.T) {
 	}
 	a.mustCLI("node", "set-address", "wit", net.JoinHostPort("127.0.0.1", strconv.Itoa(w.listen)))
 	stopAll(a, b, w)
+}
+
+// TestConninfoTimeouts: the connection string `coyote conninfo` prints
+// (D75), used unchanged. A client that opens a new connection just after
+// the main node dies waits through the failover and lands on the new main
+// node, with pgx and with libpq (psql). A host that accepts the connection
+// but never answers costs at most connect_timeout: then the next host is
+// tried, or, with no other host, the client gives up.
+func TestConninfoTimeouts(t *testing.T) {
+	root := t.TempDir()
+	a, b := newCNode(t, root, "node-a"), newCNode(t, root, "node-b")
+	w := newWitness(t, root, "wit")
+	a.bootstrap()
+	b.join(a)
+	w.join(a)
+	syncFull(t, a, b)
+	a.waitStatusSays(30*time.Second, "Main node lease: healthy")
+
+	// From node-b, which lists itself first: [b, a]. Once a is dead, a
+	// client held by b's client port has no other live host to move on
+	// to, so connect_timeout alone must outlast the failover.
+	ci := b.connInfo()
+	hostA := net.JoinHostPort("127.0.0.1", strconv.Itoa(a.client))
+	hostB := net.JoinHostPort("127.0.0.1", strconv.Itoa(b.client))
+	if !slices.Equal(ci.Hosts, []string{hostB, hostA}) {
+		t.Fatalf("hosts %v, want [%s %s]", ci.Hosts, hostB, hostA)
+	}
+	u, err := url.Parse(ci.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	ct, _ := strconv.Atoi(q.Get("connect_timeout"))
+	if ct < 30 || q.Get("tcp_user_timeout") != "10000" {
+		t.Fatalf("conninfo URL timeouts: connect_timeout=%q tcp_user_timeout=%q", q.Get("connect_timeout"), q.Get("tcp_user_timeout"))
+	}
+	timeout := time.Duration(ct) * time.Second
+
+	build, err := pg.CurrentBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	psqlBin := pg.Install{Root: filepath.Join(pgCache, build.Name()), Build: build}.Bin("psql")
+	const where = "SELECT pg_is_in_recovery()::text || ' ' || current_setting('port')"
+	clients := map[string]func(ctx context.Context, url string) (string, error){
+		"pgx": func(ctx context.Context, url string) (string, error) {
+			c, err := pgx.Connect(ctx, url)
+			if err != nil {
+				return "", err
+			}
+			defer c.Close(context.Background())
+			var s string
+			err = c.QueryRow(ctx, where).Scan(&s)
+			return s, err
+		},
+		"psql": func(ctx context.Context, url string) (string, error) {
+			cmd := exec.CommandContext(ctx, psqlBin, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-d", url, "-c", where)
+			cmd.Env = withoutPGEnv()
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+			}
+			return strings.TrimSpace(string(out)), nil
+		},
+	}
+	onMain := func(n *cnode) string { return "false " + strconv.Itoa(n.port) }
+
+	// Both drivers take the string as it is (pgx sends tcp_user_timeout to
+	// the server as a setting; it must not be refused).
+	for name, f := range clients {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		got, err := f(ctx, ci.URL)
+		cancel()
+		if err != nil || got != onMain(a) {
+			t.Fatalf("%s with the printed string: %q, %v (want %q)", name, got, err, onMain(a))
+		}
+	}
+
+	// The main node loses power; new connections open 1 s and 3 s later.
+	type result struct {
+		client      string
+		after, took time.Duration
+		got         string
+		err         error
+	}
+	results := make(chan result, 2*len(clients))
+	t0 := time.Now()
+	a.crash()
+	for name, f := range clients {
+		for _, after := range []time.Duration{time.Second, 3 * time.Second} {
+			go func() {
+				time.Sleep(time.Until(t0.Add(after)))
+				r := result{client: name, after: time.Since(t0)}
+				ctx, cancel := context.WithTimeout(context.Background(), 2*timeout+30*time.Second)
+				defer cancel()
+				s := time.Now()
+				r.got, r.err = f(ctx, ci.URL)
+				r.took = time.Since(s)
+				results <- r
+			}()
+		}
+	}
+	waitFor(t, 60*time.Second, "node-b the main node", func() bool {
+		return b.isPrimary() && b.clusterStatus().Cluster.PrimaryName == "node-b"
+	})
+	t.Logf("new main node after %s", time.Since(t0).Round(time.Millisecond))
+	for range 2 * len(clients) {
+		r := <-results
+		t.Logf("%s opened at +%s: %q after %s, err %v", r.client, r.after.Round(time.Millisecond), r.got, r.took.Round(time.Millisecond), r.err)
+		switch {
+		case r.err != nil:
+			t.Errorf("%s, opened %s after the crash, failed: %v", r.client, r.after.Round(time.Millisecond), r.err)
+		case r.got != onMain(b):
+			t.Errorf("%s landed on %q, want the new main node %q", r.client, r.got, onMain(b))
+		case r.after < 2*time.Second && r.took < 3*time.Second:
+			t.Errorf("%s did not wait for the failover (%s): the hold was not tested", r.client, r.took)
+		}
+	}
+
+	// A host that accepts TCP and then says nothing (a hung machine): with
+	// node-b after it, the client moves on to node-b after connect_timeout;
+	// alone, it gives up after connect_timeout.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var heldMu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			heldMu.Lock()
+			held = append(held, c)
+			heldMu.Unlock()
+		}
+	}()
+	defer func() {
+		ln.Close()
+		heldMu.Lock()
+		defer heldMu.Unlock()
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+	hung := ln.Addr().String()
+	type hcase struct {
+		client, hosts string
+		ok            bool
+	}
+	hres := make(chan struct {
+		hcase
+		got  string
+		took time.Duration
+		err  error
+	}, 4)
+	for name, f := range clients {
+		for _, c := range []hcase{{name, hung + "," + hostB, true}, {name, hung, false}} {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*timeout+30*time.Second)
+				defer cancel()
+				s := time.Now()
+				got, err := f(ctx, withHost(t, ci.URL, c.hosts, nil))
+				hres <- struct {
+					hcase
+					got  string
+					took time.Duration
+					err  error
+				}{c, got, time.Since(s), err}
+			}()
+		}
+	}
+	for range 4 {
+		r := <-hres
+		t.Logf("%s via %s: %q after %s, err %v", r.client, r.hosts, r.got, r.took.Round(time.Millisecond), r.err)
+		if r.took < timeout-time.Second || r.took > timeout+10*time.Second {
+			t.Errorf("%s via %s took %s, want about connect_timeout (%s)", r.client, r.hosts, r.took.Round(time.Millisecond), timeout)
+		}
+		if r.ok && (r.err != nil || r.got != onMain(b)) {
+			t.Errorf("%s via %s: %q, %v; want the main node after the hung host", r.client, r.hosts, r.got, r.err)
+		}
+		if !r.ok && r.err == nil {
+			t.Errorf("%s via the hung host alone connected", r.client)
+		}
+	}
+	stopAll(b, w)
 }

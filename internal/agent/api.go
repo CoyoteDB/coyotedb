@@ -26,6 +26,7 @@ import (
 //	GET    /v1/settings            cluster settings
 //	POST   /v1/settings            {"set":{"key":"value"}} → settings
 //	GET    /v1/conninfo            ConnInfo (application role, all client ports, TLS)
+//	GET    /v1/conninfo/reader     ConnInfo of the coding agents' read-only role (D77)
 //	POST   /v1/app-password        new application password → ConnInfo
 //	GET    /v1/dev/status          this node's own report
 //	POST   /v1/dev/switch          {"to":"name"} → SwitchResult
@@ -39,6 +40,7 @@ import (
 func (a *Agent) controlHandler(d *dashServer) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+control.Prefix+"/conninfo", a.apiConnInfo)
+	mux.HandleFunc("GET "+control.Prefix+"/conninfo/reader", a.apiReaderInfo)
 	mux.HandleFunc("POST "+control.Prefix+"/app-password", a.apiNewAppPassword)
 	mux.HandleFunc("POST "+control.Prefix+"/leave", a.apiLeave)
 	mux.HandleFunc("DELETE "+control.Prefix+"/members/{node}", a.apiRemove)
@@ -62,7 +64,7 @@ func (a *Agent) controlHandler(d *dashServer) *http.ServeMux {
 			apiErr(w, err)
 			return
 		}
-		control.WriteJSON(w, http.StatusOK, map[string]string{"message": "Following the main node again."})
+		control.WriteJSON(w, http.StatusOK, map[string]string{"message": "Following the main computer again."})
 	})
 	d.routes(mux)
 	return mux
@@ -109,7 +111,7 @@ func (a *Agent) createInvite(w http.ResponseWriter, ctx context.Context, ttlText
 	defer cancel()
 	code, err := a.cn.CreateInvite(ctx, ttl, nil)
 	if err != nil {
-		apiErr(w, fmt.Errorf("could not create an invite (the cluster must have a leader): %w", err))
+		apiErr(w, fmt.Errorf("could not make an invite code (the computers must be able to agree: is the main computer running?): %w", err))
 		return InviteResponse{}, false
 	}
 	return InviteResponse{Code: code, Expires: time.Now().Add(ttl).Truncate(time.Second).UTC()}, true
@@ -131,7 +133,7 @@ func (a *Agent) apiLeave(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, err)
 			return
 		}
-		control.WriteJSON(w, http.StatusOK, map[string]string{"message": "Left the cluster."})
+		control.WriteJSON(w, http.StatusOK, map[string]string{"message": "This computer left the database. Its database was stopped; its data stays in its folder."})
 	case <-r.Context().Done():
 	}
 }
@@ -144,7 +146,7 @@ func (a *Agent) doLeave(ctx context.Context) error {
 	st := a.cn.State()
 	self := a.cn.ID()
 	if st.PrimaryID == self {
-		return fmt.Errorf("this node is the main node; move that role first (%s dev switch --to <node>), then leave", brand.Command)
+		return fmt.Errorf("this computer is the main computer. Make another computer the main one first (%s switch --to COMPUTER), then leave", brand.Command)
 	}
 	if err := a.removeMember(ctx, self, a.cn.Leave); err != nil {
 		return fmt.Errorf("leave the cluster: %w", err)
@@ -153,7 +155,7 @@ func (a *Agent) doLeave(ctx context.Context) error {
 	if err := a.st.update(func(f *agentFile) { f.Removed = "left the cluster" }); err != nil {
 		return err
 	}
-	a.say("Left the cluster. This node's database was stopped; its data stays in %s.", a.node.StateDir)
+	a.say("This computer left the database. Its database was stopped; its data stays in %s.", a.node.StateDir)
 	return nil
 }
 
@@ -164,13 +166,13 @@ func (a *Agent) apiRemove(w http.ResponseWriter, r *http.Request) {
 	m, ok := findMember(st, r.PathValue("node"))
 	switch {
 	case !ok:
-		control.WriteError(w, http.StatusNotFound, "unknown_member", fmt.Sprintf("no node called %q in this cluster", r.PathValue("node")))
+		control.WriteError(w, http.StatusNotFound, "unknown_member", fmt.Sprintf("there is no computer called %q in this database (`coyote status` lists them)", r.PathValue("node")))
 		return
 	case m.ID == a.cn.ID():
-		control.WriteError(w, http.StatusConflict, "is_self", fmt.Sprintf("that is this node; use `%s leave` instead", brand.Command))
+		control.WriteError(w, http.StatusConflict, "is_self", fmt.Sprintf("that is this computer; to take it out, use `%s leave` instead", brand.Command))
 		return
 	case m.ID == st.PrimaryID:
-		control.WriteError(w, http.StatusConflict, "is_primary", fmt.Sprintf("%s is the main node; move that role first (%s dev switch --to <node>)", m.Name, brand.Command))
+		control.WriteError(w, http.StatusConflict, "is_primary", fmt.Sprintf("cannot remove %s: it is the main computer. Make another computer the main one first: %s switch --to COMPUTER", m.Name, brand.Command))
 		return
 	}
 	err := a.removeMember(ctx, m.ID, func(ctx context.Context) error { return a.cn.RemoveMember(ctx, m.ID) })
@@ -179,7 +181,7 @@ func (a *Agent) apiRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.log.Info("member removed", "member", m.Name)
-	control.WriteJSON(w, http.StatusOK, map[string]string{"message": fmt.Sprintf("Removed %s. Its database stops and it can no longer connect.", m.Name)})
+	control.WriteJSON(w, http.StatusOK, map[string]string{"message": fmt.Sprintf("Removed %s. Its database stops and it can no longer connect. To bring it back, give it a new invite code and an empty data folder.", m.Name)})
 }
 
 // removeMember takes member id out of the cluster; remove is the last step
@@ -263,7 +265,7 @@ func (a *Agent) apiSetSync(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	st := a.cn.State()
 	if st.PrimaryID == "" {
-		control.WriteError(w, http.StatusConflict, "no_primary", "no node is the main node right now")
+		control.WriteError(w, http.StatusConflict, "no_primary", "no computer is the main one right now")
 		return
 	}
 	if err := a.call(ctx, st.PrimaryID, "set_sync", req, nil); err != nil {
@@ -302,7 +304,7 @@ func applySetting(s *cluster.Settings, key, val string) error {
 	dur := func(dst *time.Duration) error {
 		d, err := time.ParseDuration(val)
 		if err != nil || d < 0 {
-			return fmt.Errorf("%s must be a duration like 30s or 5m", key)
+			return fmt.Errorf("the setting %s must be a duration like 30s or 5m", key)
 		}
 		*dst = d
 		return nil
@@ -318,7 +320,7 @@ func applySetting(s *cluster.Settings, key, val string) error {
 		return dur(&s.GoneAfter)
 	case "single_data_node_mode":
 		if val != cluster.ModeStrict && val != cluster.ModeDegradeAfter {
-			return fmt.Errorf("single_data_node_mode must be %q or %q", cluster.ModeStrict, cluster.ModeDegradeAfter)
+			return fmt.Errorf("the setting single_data_node_mode must be %q or %q", cluster.ModeStrict, cluster.ModeDegradeAfter)
 		}
 		s.SingleDataNodeMode = val
 		return nil
@@ -351,7 +353,7 @@ func (a *Agent) apiSetSettings(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	if _, err := a.cn.Apply(ctx, &cluster.SetSettings{Settings: s}); err != nil {
-		apiErr(w, fmt.Errorf("could not change the settings (the cluster must have a leader): %w", err))
+		apiErr(w, fmt.Errorf("could not change the settings (the computers must be able to agree: is the main computer running?): %w", err))
 		return
 	}
 	a.log.Info("settings changed", "set", req.Set)

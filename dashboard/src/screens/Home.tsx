@@ -7,13 +7,14 @@ import { NodeDiagram } from '../components/NodeDiagram';
 import { ProblemList } from '../components/ProblemBanner';
 import { A, LinkButton, useNow } from '../components/ui';
 import type { BackupStatus } from '../api/types';
-import { backupHeadline, OFF_CONSEQUENCE, stamp, whenText } from '../lib/backups';
+import { backupHeadline, backupIssue, OFF_CONSEQUENCE, stamp, whenText } from '../lib/backups';
 import { hasFeature } from '../lib/features';
 import { ago } from '../lib/format';
 import { summarize, type HealthSummary, type SetupKind } from '../lib/health';
-import { otherWarnings, problemsOf } from '../lib/problems';
+import { otherWarnings, problemsOf, problemView } from '../lib/problems';
 import { useStore } from '../lib/store';
 import { store } from '../state';
+import { MoveInCard } from './MoveIn';
 
 export function Home() {
   const status = useStore(store, (s) => s.status);
@@ -26,10 +27,10 @@ export function Home() {
 
   if (!status || !summary) return <HomeSkeleton />;
   const warnings = otherWarnings(status);
+  const problems = problemsOf(status);
 
   return (
     <>
-      <ProblemList problems={problemsOf(status)} now={now} />
       <section class="status-hero" aria-labelledby="status-h">
         <div>
           <h1 id="status-h" class={`status-title t-${summary.tone}`}>
@@ -64,6 +65,9 @@ export function Home() {
         <NodeDiagram summary={summary} />
       </section>
 
+      {/* The plain headline leads; the coded problems follow it (audit: Down page). */}
+      <ProblemList problems={problems} now={now} view={(p) => problemView(p, status)} />
+
       <section class="section" aria-labelledby="computers-h">
         <div class="panel-head">
           <h2 id="computers-h">Your computers</h2>
@@ -82,6 +86,8 @@ export function Home() {
 
       <Protection summary={summary} />
 
+      <MoveInCard />
+
       <details class="section" style={{ marginTop: '32px' }}>
         <summary class="linkish">Technical details</summary>
         <div class="panel quiet" style={{ marginTop: '12px' }}>
@@ -90,11 +96,11 @@ export function Home() {
             <dd><code>{status.cluster.id}</code></dd>
             <dt>Term (epoch)</dt>
             <dd>{status.cluster.epoch}</dd>
-            <dt>Main node</dt>
+            <dt>Main computer</dt>
             <dd>{status.health.main_node}</dd>
             <dt>Coordinator</dt>
             <dd>{status.cluster.leader_name || 'none (no majority)'}</dd>
-            <dt>Main node’s lease</dt>
+            <dt>Main computer’s lease</dt>
             <dd>{status.health.lease}</dd>
             <dt>Writes</dt>
             <dd>{status.health.copies}</dd>
@@ -123,7 +129,7 @@ function BackupCard({ b, now }: { b: BackupStatus; now: Date }) {
   const fin = b.last_backup?.finished_at;
   let text: string;
   if (!b.enabled) text = OFF_CONSEQUENCE;
-  else if (b.problem) text = b.problem;
+  else if (b.problem) text = `${upper(backupIssue(b, now))} Open Backups to see why and what to do.`;
   else if (fin && b.restorable) text = `Last full backup ${ago(fin, now)}. You can go back to any moment since ${stamp(b.restorable.from, now)}.`;
   else if (fin) text = `Last full backup ${ago(fin, now)}.`;
   else if (b.running) text = 'The first full backup is running now. Every change is already being saved.';
@@ -154,11 +160,13 @@ function BackupCard({ b, now }: { b: BackupStatus; now: Date }) {
   );
 }
 
+const upper = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
 const SETUPS: { id: SetupKind[]; title: string; text: string; recommended?: boolean }[] = [
   { id: ['one', 'one_witness'], title: '1 computer', text: 'No copy. If it stops, the database stops.' },
-  { id: ['two'], title: '2 computers', text: 'A live copy. If the main one stops, you press Switch over.' },
-  { id: ['two_witness'], title: '2 + a witness', text: 'Switch-over happens by itself. The witness can be any small computer.', recommended: true },
-  { id: ['three_plus'], title: '3 or more', text: 'Switch-over happens by itself, and there are two copies.', recommended: true },
+  { id: ['two'], title: '2 computers', text: 'A live copy. If the main one stops, the database waits until it is back.' },
+  { id: ['two_witness'], title: '2 + a witness', text: 'The cheapest way to stay up: the copy takes over by itself. The witness can be any small computer.', recommended: true },
+  { id: ['three_plus'], title: '3 or more', text: 'Another takes over by itself, and there are two copies.' },
 ];
 
 function Protection({ summary }: { summary: HealthSummary }) {
@@ -169,13 +177,13 @@ function Protection({ summary }: { summary: HealthSummary }) {
         <svg class="p-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z" />
           {p.kind === 'automatic' && <path d="M8.5 12l2.5 2.5 4.5-5" />}
-          {p.kind === 'manual' && <path d="M12 8v5M12 15.8v.1" />}
+          {p.kind === 'waits' && <path d="M12 8v5M12 15.8v.1" />}
           {p.kind === 'stops' && <path d="M9.5 9.5l5 5M14.5 9.5l-5 5" />}
         </svg>
         <div>
           <span class="label">If a computer stops</span>
           <h2 id="protect-h">
-            {p.kind === 'automatic' ? 'Another takes over by itself' : p.kind === 'manual' ? 'You press Switch over' : 'The database stops'}
+            {p.kind === 'automatic' ? 'Another takes over by itself' : p.kind === 'waits' ? 'The database waits for the main computer' : 'The database stops'}
           </h2>
           <p class="ink2" style={{ marginBottom: 0 }}>{p.text}</p>
           {p.recommend && (

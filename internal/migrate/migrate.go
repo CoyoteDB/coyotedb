@@ -48,6 +48,31 @@ type Options struct {
 	Confirm func(question, answer string) bool
 	// Log, if set, receives every step and the tools' raw output.
 	Log io.Writer
+	// Progress, if set, gets each phase and the counts as they change
+	// (the dashboard's job, D72). It must not block.
+	Progress func(Progress)
+	// Dashboard: fixes are worded for the dashboard's page (its buttons)
+	// instead of the command line's flags.
+	Dashboard bool
+	// Locked: the caller holds the cluster's move lock (Lock). Otherwise
+	// Run, Cutover and Cancel take it themselves for as long as they run.
+	Locked bool
+	// Who names this run for a second one that finds the lock taken
+	// ("coyote migrate on node-a").
+	Who string
+}
+
+// Progress is where a move is, for a progress bar. Bytes are the tables'
+// sizes on the source (an estimate of the data, not of the transfer).
+type Progress struct {
+	Phase       string
+	TablesDone  int
+	TablesTotal int
+	BytesDone   int64
+	BytesTotal  int64
+	// BehindBytes: while catching up for a cutover, how far the copy is
+	// behind the source (nil: not known).
+	BehindBytes *int64
 }
 
 // Result is what a finished move reports.
@@ -75,6 +100,7 @@ var (
 type mover struct {
 	o       Options
 	mu      sync.Mutex
+	cur     string // the phase reported last
 	src     connParams
 	plan    plan
 	srcInfo *source
@@ -93,6 +119,23 @@ func (m *mover) say(format string, a ...any) {
 	if m.o.Log != nil {
 		fmt.Fprintf(m.o.Log, "%s %s\n", time.Now().Format(time.RFC3339), s)
 	}
+}
+
+// phase reports that a new phase began.
+func (m *mover) phase(ph string) { m.prog(Progress{Phase: ph}) }
+
+// prog reports progress within the current phase (p.Phase "" keeps it).
+func (m *mover) prog(p Progress) {
+	if m.o.Progress == nil {
+		return
+	}
+	m.mu.Lock()
+	if p.Phase == "" {
+		p.Phase = m.cur
+	}
+	m.cur = p.Phase
+	m.mu.Unlock()
+	m.o.Progress(p)
 }
 
 func (m *mover) logf(format string, a ...any) {
@@ -123,7 +166,8 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 	}
 	m.src = p
 
-	m.say("Checking the source database…")
+	m.phase(PhaseCheck)
+	m.say("%s…", PhaseText(PhaseCheck))
 	srcConn, err := connectSource(ctx, p)
 	if err != nil {
 		return nil, err
@@ -190,6 +234,13 @@ func Run(ctx context.Context, o Options) (*Result, error) {
 		m.say("")
 		m.say("Dry run: everything checks out. Nothing was copied. Run the same command without --dry-run to move the data.")
 		return nil, nil
+	}
+	if !o.Locked {
+		release, err := Lock(ctx, o.Target, o.Who)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 	if m.plan.replacing {
 		q := fmt.Sprintf("This deletes everything in database %s on the cluster and puts the copy in its place.\nType %s to go on: ", o.Target.Database, o.Target.Database)
@@ -298,11 +349,16 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 
 	m.say("")
 	if o.Live {
-		m.say("Copying the tables' definitions out of the source…")
+		m.phase(PhaseSchema)
+		m.say("%s…", PhaseText(PhaseSchema))
 	} else {
-		m.say("Copying out of the source (%d at a time)…", m.jobs)
+		m.phase(PhaseCopyOut)
+		m.say("%s (%d at a time)…", PhaseText(PhaseCopyOut), m.jobs)
 	}
 	prog := newProgress(m, "copied out", m.srcInfo.tables, nil)
+	if !o.Live {
+		prog.emit()
+	}
 	args := []string{"--format=directory", "--jobs=" + strconv.Itoa(m.jobs), "--file=" + dumpDir,
 		snapArg, "--encoding=UTF8", "--no-publications", "--no-subscriptions",
 		"--no-security-labels", "--no-tablespaces", "--verbose"}
@@ -364,7 +420,8 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 	if o.Live {
 		m.say("Creating the tables on the cluster (main node %s)…", main0.Name)
 	} else {
-		m.say("Copying into the cluster (main node %s)…", main0.Name)
+		m.phase(PhaseCopyIn)
+		m.say("%s (main node %s)…", PhaseText(PhaseCopyIn), main0.Name)
 	}
 	stURL, err := o.Target.dbURL(staging)
 	if err != nil {
@@ -392,6 +449,9 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 	if restoreErr == nil && !res.lost() {
 		rp := newProgress(m, "copied in", m.srcInfo.tables, tp.dataByID)
 		rp.post = len(tp.rest) - len(tp.dataByID)
+		if !o.Live {
+			rp.emit()
+		}
 		// adm is idle while pg_restore runs: the heartbeat may use it.
 		stopBeat := rp.heartbeat(ctx, "copied in", func(ctx context.Context) (int64, error) {
 			var n int64
@@ -436,7 +496,8 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 
 	// Check the copy against the source's snapshot.
 	m.say("")
-	m.say("Checking the copy against the source…")
+	m.phase(PhaseVerify)
+	m.say("%s…", PhaseText(PhaseVerify))
 	cp, err := o.Target.connect(ctx, staging)
 	if err != nil {
 		return nil, m.mainLost(ctx, main0, err)
@@ -496,6 +557,7 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 	}
 	m.say("  %d %s the source (%s); %s rows.", len(m.srcInfo.tables), plural(len(m.srcInfo.tables), "table matches", "tables match"), how, humanCount(float64(rows)))
 
+	m.phase(PhaseSequences)
 	fixes, nseq, err := fixSequences(ctx, cp)
 	if err != nil {
 		return nil, m.mainLost(ctx, main0, err)
@@ -515,6 +577,7 @@ func (m *mover) move(ctx context.Context, srcConn, adm *pgx.Conn, main0 MainNode
 	if err := m.sameMain(ctx, main0); err != nil {
 		return nil, err
 	}
+	m.phase(PhaseSwitch)
 	if err := m.switchIn(ctx, adm); err != nil {
 		return nil, m.mainLost(ctx, main0, err)
 	}

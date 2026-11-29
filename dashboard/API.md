@@ -37,6 +37,7 @@ moves the main role.
 11. [Settings and this node](#11-settings-and-this-node)
 12. [Connection info](#12-connection-info)
 13. [Backups (M7)](#13-backups-m7)
+    13a. [Moving a database in (M8)](#13a-moving-a-database-in-m8-d47-d72)
 14. [Coding agents / MCP (M7)](#14-coding-agents--mcp-m7)
 15. [Version](#15-version)
 16. [Static files](#16-static-files)
@@ -307,6 +308,7 @@ Ends the session. 204 and `Set-Cookie: coyote_session_<port>=; Max-Age=0`.
 | GET | `/v1/connection` | new | yes (+ `ca_file`, `ca_pem`) | How apps connect (no password) |
 | POST | `/v1/connection/reveal` | new | yes | The database password, on explicit request |
 | GET | `/v1/conninfo` | **exists** | yes, bearer only | Connection info with password, for the CLI (§12) |
+| GET | `/v1/conninfo/reader` | **exists** | yes, bearer only | ConnInfo of `coyote_reader` (D77), the login of `coyote mcp`'s read-only tools |
 | POST | `/v1/app-password` | **exists** | yes | New application password (§12) |
 | GET | `/v1/backups` | new, M7 | yes | Backups, schedule, destination, saving status |
 | POST | `/v1/backups` | new, M7 | yes | Take a full backup now |
@@ -317,6 +319,11 @@ Ends the session. 204 and `Set-Cookie: coyote_session_<port>=; Max-Age=0`.
 | POST | `/v1/backups/check` | new, M7 | yes | Prove the newest backup restores (a job) |
 | POST | `/v1/backups/restore` | new, M7 | yes | Restore to a moment into a new folder (dry run or a job) |
 | POST | `/v1/backups/{id}/restore` | new, M7 | 501 | In-place restore: never served |
+| POST | `/v1/migrate/check` | new (D72) | yes | Look at a database to move in; nothing is written (§13a) |
+| POST | `/v1/migrate` | new (D72) | yes | Start a one-time move or a live copy (a job) |
+| GET | `/v1/migrate` | new (D72) | yes | The move's job and any live copy on the cluster |
+| POST | `/v1/migrate/cutover` | new (D72) | yes | Finish a live copy: check and switch it in |
+| POST | `/v1/migrate/cancel` | new (D72) | yes | Stop and remove everything a move made |
 | GET | `/v1/agents` | new, M7 | 501 | MCP endpoint and agent keys |
 | POST | `/v1/agents/keys` | new, M7 | 501 | Create a key for a coding agent |
 | DELETE | `/v1/agents/keys/{id}` | new, M7 | 501 | Revoke an agent key |
@@ -724,6 +731,14 @@ longer than the lease. `since`: when the main node was last seen.
 `standby_eligible` is false (this copy stopped being kept in step at that
 time). `reason`: why not, when `allowed` is false and it is relevant.
 
+As built (2026-11-26, audit B1): with two data nodes and no witness, the
+agent fills `reason` whenever the main node is unreachable from this one,
+also when the main node was the leader too and `failover_code` is therefore
+`no_quorum`, not `two_nodes`. Today's text: "Switching over by hand while
+NODE is off is not available yet. Start NODE again: the database comes back
+by itself, with every saved write." The dashboard shows it on Switch over
+and never offers the button while `allowed` is false.
+
 ---
 
 ## 6. Live stream (Server-Sent Events)
@@ -949,7 +964,7 @@ Planned switch-over to a copy. Request `{"to": "node-b"}`. Blocks until done
 Response 200 — `SwitchResult`:
 
 ```json
-{ "from": "node-a", "to": "node-b", "epoch": 8, "message": "node-b is now the main node." }
+{ "from": "node-a", "to": "node-b", "epoch": 8, "message": "node-b is now the main computer." }
 ```
 
 Errors (exist): 400 `bad_request`, 409 `not_eligible`, `epoch_mismatch`,
@@ -974,7 +989,7 @@ Response 200:
 
 ```json
 { "from": "node-a", "to": "node-b", "epoch": 9, "forced": true,
-  "message": "node-b is now the main node. node-a must copy the data again when it comes back." }
+  "message": "node-b is now the main computer. node-a must copy the data again when it comes back." }
 ```
 
 Errors: 400 `not_confirmed`, 409 `promote_not_allowed` (with
@@ -1060,7 +1075,9 @@ How apps connect. **No password in this response.**
   ],
   "local": { "host": "127.0.0.1", "port": 5432 },
   "ca_file": "/var/lib/coyote/ca.crt",
-  "ca_pem": "-----BEGIN CERTIFICATE-----\n…"
+  "ca_pem": "-----BEGIN CERTIFICATE-----\n…",
+  "connect_timeout": 30,
+  "tcp_user_timeout": 10000
 }
 ```
 
@@ -1071,7 +1088,11 @@ client port; any one of them works (each forwards to the main node).
 `local`: from this computer (`null` on a witness). `ca_file`: the CA
 certificate on this computer; `ca_pem`: its text (public), for apps on other
 computers. `pending: true` + `note` while the application role is not set
-up yet.
+up yet. `connect_timeout` (seconds) and `tcp_user_timeout` (milliseconds):
+the timeouts of the agent's own connection string (`AppURL`, D75):
+`connect_timeout` is the client port's hold (3 leases, 30 s with the default
+10 s lease, rounded up), `tcp_user_timeout` is 10000. Add them to the
+strings the page builds.
 
 The dashboard builds connection strings and driver snippets from these parts
 (`src/lib/snippets.ts`); the multi-host form adds
@@ -1096,7 +1117,7 @@ The CLI's `coyote conninfo [--json]`: `agent.ConnInfo`.
 
 ```json
 {
-  "url": "postgresql://app:…@100.64.0.43:5432,100.64.0.44:5432/app?sslmode=verify-full&sslrootcert=%2Fvar%2Flib%2Fcoyote%2Fca.crt&target_session_attrs=read-write&connect_timeout=10",
+  "url": "postgresql://app:…@100.64.0.43:5432,100.64.0.44:5432/app?sslmode=verify-full&sslrootcert=%2Fvar%2Flib%2Fcoyote%2Fca.crt&target_session_attrs=read-write&connect_timeout=30&tcp_user_timeout=10000",
   "hosts": ["100.64.0.43:5432", "100.64.0.44:5432"],
   "user": "app", "database": "app", "password": "…", "ca_file": "/var/lib/coyote/ca.crt"
 }
@@ -1331,28 +1352,304 @@ never replaces the running database.
 
 ---
 
-## 14. Coding agents / MCP (M7)
+## 13a. Moving a database in (M8, D47, D72)
 
-Same 501 `not_yet_available` until M7.
+Served, and `features.migrate` is **true**. The dashboard's "Move a
+database in" page uses it. It runs the same code as `coyote migrate`
+(`internal/migrate`) inside this computer's agent, with every safety step
+unchanged: the copy goes into `<db>__migrating`, is compared with the source
+table by table, and only then takes the real name; any change of main node
+stops it before that. Guide: `docs/MIGRATE.md`. Design: D47, D72.
 
-### `GET /v1/agents`
+Words: a **one-time move** ("Copy once (app paused)") copies one moment of
+the old database; a **live copy** ("Keep in sync, switch when ready")
+follows every change until the **switch** (`POST /v1/migrate/cutover`,
+the CLI's `--cutover`).
+
+**Secrets.** The old database's connection string holds its password. It is
+sent only in the body of `POST /v1/migrate/check` and `POST /v1/migrate`,
+kept in this agent's memory for the job, and never written to a log, the
+activity log, a job, an error message or a command line (tools get the
+password through `PGPASSWORD`; their output is scrubbed of it). A live copy
+keeps it where D47 does: inside the subscription in the cluster's catalog,
+readable only by the cluster's administrator, until the switch or a cancel
+removes it. No answer below ever contains it; `source` fields are the
+server and database in plain words (`db.example.com:5432, database shop`).
+
+**Where it runs.** On any data computer (a witness answers 409
+`not_data_node`). A live copy is started, switched and cancelled by the
+database administrator, who logs in only on the main node's own computer
+(rule 11), so those three answer 409 `live_not_main` elsewhere, with
+`details.main_node`; nothing is started. The page says "Open the control
+panel on <main node> to do this" (D72). A one-time move runs from any data
+computer.
+
+**One at a time per cluster.** A move, a live copy's start, a cutover and a
+cancel hold a lock on the main node's database for as long as they run
+(`coyote migrate` takes the same lock). A second one, from any computer or
+the command line, is refused with 409 `migrate_running` (`details.by`
+names who holds it).
+
+### `POST /v1/migrate/check`
+
+Looks at the old database and the cluster. **Nothing is written anywhere**
+(also not on the source). Request:
+
+```json
+{ "source": "postgresql://postgres:…@db.example.com:5432/shop", "database": "app",
+  "skip_extensions": ["postgis"], "replace": false }
+```
+
+`database` (default `app`), `skip_extensions` and `replace` are optional.
+200 always (also when the source cannot be reached):
 
 ```json
 {
-  "mcp": { "url": "http://127.0.0.1:7480/mcp", "transport": "streamable-http" },
-  "keys": [ { "id": "k_7f3a", "name": "Claude Code on laptop", "access": "read_only", "created_at": "…", "last_used_at": "…" } ]
+  "ok": true,
+  "source": { "describe": "db.example.com:5432, database shop", "version": "16.4", "host": "Supabase",
+              "size_bytes": 52428800, "tables": 12, "rows": 120000, "large_objects": 0 },
+  "into": { "database": "app", "main_node": "node-a", "exists": true, "empty": true },
+  "summary": [ { "label": "Source", "text": "PostgreSQL 16.4 at db.example.com:5432, database shop (Supabase)" },
+               { "label": "Size", "text": "50.0 MB, 12 tables, about 120 thousand rows" } ],
+  "left_out": [ "extension pg_stat_statements (query statistics only, holds none of your data)" ],
+  "not_carried": [ "Users, roles and permissions of the old server: on the cluster your app logs in as its own user, who can do everything in its database." ],
+  "notes": [ "Text on the source sorts by en_US.UTF-8. …" ],
+  "blockers": [],
+  "live": { "possible": false, "here": true, "main_node": "node-a",
+            "blockers": [ { "code": "live_wal_level", "message": "Live copying needs the source to keep logical change records (wal_level = logical; it is replica). On Amazon RDS …" } ] },
+  "recommended": "once",
+  "recommended_why": "Your database is small (50.0 MB), so a one-time copy takes only a short stop.",
+  "this_node": "node-b"
+}
+{
+  "ok": false,
+  "problem": { "code": "source_auth_failed", "message": "The old database refused the user name or password. …" }
 }
 ```
 
-### `POST /v1/agents/keys`
+- `ok`: a one-time move can start with these options. `blockers` say why
+  not, each `{code, message, extension?}`; `message` says what to do.
+  `extension` is set when "leave it out" (`skip_extensions`) would clear it.
+- `problem`: the source could not be looked at (no other fields then).
+- `live.notes`: what to know about a live copy only (changes to tables'
+  definitions are not copied until the switch).
+- `live.possible`: a live copy can start **here** with these options;
+  `live.blockers` are the reasons beyond `blockers` (`live_not_main` when
+  this computer is not the main node; `details` of the start then name it).
+  `live.here`: this computer is the main node.
+- `recommended`: `once` or `live`, with one sentence. `live` only when it
+  is possible and the database is over 1 GiB.
+- `left_out`: parts that are deliberately not copied (host machinery,
+  statistics extensions, security policies for roles only the old host
+  has). `not_carried`: what never moves (logins, roles, permissions,
+  settings). `notes`: worth knowing, never blocking.
 
-Request `{"name": "Claude Code on laptop", "access": "read_only"}` (`read_only`
-| `read_write`). 200: `{"key": {…as above…}, "secret": "cyk_…"}`; the secret
-is shown once and stored hashed (`State.APIKeys`).
+Problem and blocker codes (stable; `message` is the plain sentence):
 
-### `DELETE /v1/agents/keys/{id}`
+| Code | Where | Meaning |
+|---|---|---|
+| `source_bad_string` | problem | Not a connection string. |
+| `source_unreachable` | problem | No answer at that address (DNS, refused, timeout, TLS). |
+| `source_auth_failed` | problem | Wrong user name or password, or the host refused this login. |
+| `source_db_missing` | problem | No database of that name on the source. |
+| `source_failed` | problem | Any other error while reading the source. |
+| `source_too_old` | blocker | Source older than PostgreSQL 12. |
+| `source_too_new` | blocker | Source newer than the cluster's PostgreSQL (18). |
+| `extension_missing` | blocker | An extension not in CoyoteDB's build (`extension` set). |
+| `extension_not_installed` | blocker | An extension CoyoteDB has but the nodes do not (pgvector without `COYOTE_EXTENSIONS_FROM`). |
+| `extension_admin_only` | blocker | An extension only the administrator may create, and this is not the main node's computer. |
+| `extension_in_left_out_schema` | blocker | An extension lives in a schema that is left out. |
+| `source_unreadable` | blocker | The login cannot read some tables. |
+| `rls_blocked` | blocker | Row-level security hides rows from the login. |
+| `collation_unsupported` | blocker | A column names a sort rule the cluster does not keep. |
+| `target_not_owned` | blocker | The cluster database belongs to someone else. |
+| `target_not_empty` | blocker | The cluster database holds data (`replace` with `confirm_database` clears it). |
+| `database_name_too_long` | blocker | |
+| `live_running` | blocker | A live copy into this database runs: switch or cancel it first. |
+| `cutover_pending` | blocker | A switch stopped partway: finish or cancel it. |
+| `live_wal_level`, `live_no_replication`, `live_no_slot`, `live_no_identity`, `live_not_owner`, `live_large_objects`, `live_no_tables`, `live_not_main` | live blocker | What a live copy needs beyond a one-time move. |
 
-200 `{"message": "Key revoked."}`.
+### `POST /v1/migrate`
+
+Starts a one-time move (`"mode": "once"`) or a live copy (`"mode": "live"`).
+
+```json
+{ "source": "postgresql://…", "mode": "once", "database": "app", "skip_extensions": [],
+  "replace": false, "confirm_database": "" }
+```
+
+`replace` needs `confirm_database` equal to the database name (the page
+asks the person to type it). The check above runs first. 202 with the job.
+Refused: 400 `bad_request`; 400 with the problem's code, or the first
+blocker's code, and `details.blockers` (all of them) when the check does not
+pass; 409 `live_not_main` (`details.main_node`), `migrate_running`
+(`details.by`), `not_data_node`, `not_ready`.
+
+### `GET /v1/migrate`
+
+What is happening. Poll it every 1–2 s while something runs (the page
+does).
+
+```json
+{
+  "job": { "…": "the last move, start, switch or cancel run from this computer's control panel (below), or null" },
+  "live": { "…": "a live copy found on the cluster (below), or null" },
+  "busy": { "by": "coyote migrate on node-a" },
+  "this_node": "node-b", "main_node": "node-a"
+}
+```
+
+`live_error` (optional): the cluster could not be looked at just now.
+`busy`: a move holds the cluster's lock and it is not this computer's job
+(the command line, or another computer's control panel); otherwise absent.
+`job` is kept until the agent restarts. `live` is read from the cluster
+itself, so it survives the agent, a page reload and a change of main node.
+
+The job:
+
+```json
+{
+  "id": "20261126T101500Z", "kind": "once", "state": "running",
+  "database": "app", "source": "db.example.com:5432, database shop",
+  "started_at": "…", "finished_at": "…", "took_ms": 81234,
+  "phase": "copy_in", "phase_text": "Copying into the cluster",
+  "tables_done": 3, "tables_total": 12, "bytes_done": 10485760, "bytes_total": 52428800,
+  "lines": [ "Checking the source database…", "…" ],
+  "error": { "code": "main_changed", "message": "…", "next": "…" },
+  "result": { "database": "app", "tables": 12, "rows": 120000, "sequences": 3,
+              "not_copied": [], "left_out": [ "…" ], "not_carried": [ "…" ], "notes": [ "…" ] },
+  "left_behind": "Nothing: the unfinished copy was removed and the old database was not changed."
+}
+```
+
+- `kind`: `once` | `live` (starting a live copy) | `cutover` (the switch) | `cancel`.
+- `state`: `running` | `done` | `failed` | `cancelled`. A `live` job is
+  `done` once every table is copied and changes are followed; then `live`
+  takes over.
+- `phase` (with `phase_text`, the CLI's own words): `check`, `copy_out`,
+  `copy_in`, `indexes`, `verify`, `sequences`, `switch` (one-time move);
+  `check`, `schema`, `subscribe`, `initial_copy` (live start); `catch_up`,
+  `verify`, `sequences`, `switch` (cutover); `cleanup` (cancel, or after a
+  failure). `tables_*` and `bytes_*` are present when known (bytes are the
+  tables' sizes on the source, an estimate).
+- `lines`: the progress lines `coyote migrate` prints, oldest first.
+- `error` (`failed`): `code`, the plain `message`, and `next`: what to do.
+  Codes: the check's codes above, `main_changed` (the main node changed or
+  was lost; nothing was switched in), `not_matched` (the copy did not
+  match the source, or some parts could not be created; nothing was
+  switched in), `not_caught_up` (a switch waited 10 minutes for the last
+  changes), `failed`.
+- `result` (`done`, `once` and `cutover`): what moved, what did not. The
+  app's new connection string is the cluster's (`GET /v1/connection`,
+  password by `POST /v1/connection/reveal`); the page shows it with
+  "Change your app to use this".
+- `left_behind` (`failed`, `cancelled`, and a `cancel` job): what is
+  left, in plain words (normally nothing).
+- `note`: a `live` job that lost sight of the first copy, typically
+  because the main node changed, but whose live copy runs on
+  (`state: done`; `live` shows it).
+- `cancelling`: Cancel was pressed; the job is stopping and removing what
+  it made.
+- `result.app_step`: the sentence for the app's new connection string.
+
+The live copy:
+
+```json
+{
+  "database": "app", "state": "following", "here": true, "main_node": "node-a",
+  "source": "db.example.com:5432, database shop",
+  "tables": 12, "tables_copied": 12,
+  "behind_bytes": 0, "connected": true, "last_heard_ms": 800,
+  "apply_errors": 0, "copy_errors": 0,
+  "message": "Every change on the old database reaches the cluster within seconds."
+}
+```
+
+`state`: `copying` (the first copy of the rows), `following` (ready to
+switch), `stopped` (the subscription is off; a switch starts it again),
+`cancel_pending` (a cancel stopped partway: cancel again),
+`cutover_pending` (a switch stopped partway after the copy was checked:
+switch again to finish, or cancel). `here`: this computer is the main node.
+Elsewhere only `database`, `state`, `main_node`, `tables`,
+`tables_copied` and `message` ("The live copy runs on node-a, the main
+node. Open the control panel on node-a to follow it or switch.").
+`replaces` (only when not empty): the first objects in `database` on the
+cluster, e.g. `["table public.orders", "and 4 more"]`; the switch then
+deletes them, so the page asks for the database's name and sends
+`replace` and `confirm_database` with the cutover (without them the
+cutover job fails with `target_not_empty`). After a
+change of main node the copy carries on from the new main node by itself
+(it can take up to a minute to reconnect).
+
+### `POST /v1/migrate/cutover`
+
+Finishes a live copy: waits for the last changes, compares every table,
+copies the sequences, removes the subscription and the publication, and
+switches the copy in. Run it after the app has stopped writing to the old
+database.
+
+```json
+{ "app_stopped": true, "database": "app", "replace": false, "confirm_database": "" }
+```
+
+`app_stopped` must be `true` (the page has the person tick "My app is
+stopped"). 202 with the job (`kind: "cutover"`). 409 `no_live_copy`,
+`live_copying` (the first copy is not finished), `live_not_main`,
+`migrate_running`; 400 `bad_request`. If the copy does not match (something
+still writes to the old database), the job fails with `not_matched`,
+nothing is switched, and the live copy keeps running. A switch that stopped
+partway is finished by switching again.
+
+### `POST /v1/migrate/cancel`
+
+Stops what runs and removes everything a move made: the unfinished copy
+(`<db>__migrating`), and for a live copy the subscription, and the
+publication and replication slot on the old database. The cluster's
+database and the old database are left exactly as they were. Request `{}`
+(or `{"database": "app"}`). 202 with the job: the running job (now
+stopping; it ends `cancelled`), or a new `cancel` job for a live copy.
+409 `nothing_to_cancel`, `live_not_main`, `migrate_running` (someone
+else's move). When the old database cannot be reached, `left_behind`
+gives the two SQL lines to run there.
+
+### Activity
+
+The agent that runs a job adds to the activity log (§7), never with the
+connection string: `migrate_started`, `migrate_done`, `migrate_failed`,
+`migrate_cancelled`, `live_copy_started`, `live_copy_switched`.
+
+---
+
+## 14. Coding agents / MCP (M7)
+
+**As built (M7, D71): no HTTP endpoint.** Coding tools start `coyote mcp`
+on a computer of the cluster and talk MCP over its stdin/stdout. It uses
+the bearer token from the data folder like every CLI command and only the
+routes that already exist: `GET /v1/status`, `GET /v1/conninfo`,
+`POST /v1/backups`. Changes are off unless it runs with `--allow-writes`.
+`coyote agent-setup` writes the coding tools' config files (Claude Code
+`.mcp.json`, Codex `.codex/config.toml`, Cursor `.cursor/mcp.json`, an
+`AGENTS.md` block); `coyote agent-guide` prints the guide for agents.
+
+Tools (read): `status`, `explain_problem`, `list_databases`,
+`inspect_schema`, `run_readonly_sql`, `get_connection_string`,
+`plan_project_database`. Tools (changes, off by default):
+`apply_project_plan`, `create_database`, `create_app_user`,
+`apply_migration` (deleting data needs `confirm_destructive: true`),
+`make_backup`. Prompt: `plan_project_database`.
+
+The routes below were planned for an HTTP endpoint with API keys and stay
+501 `not_yet_available`. `features.agents` is `true` (2026-11-26): it now
+means "this build has the agent kit" (`coyote mcp`, `coyote agent-setup`),
+and the dashboard's Coding agents page explains it. The page calls no
+route: it shows `coyote agent-setup` (or, when `GET /v1/version` has
+`container`, the `docker exec -i coyote coyote mcp` form) instead of keys.
+
+### `GET /v1/agents` (501)
+
+### `POST /v1/agents/keys` (501)
+
+### `DELETE /v1/agents/keys/{id}` (501)
 
 ---
 
@@ -1365,7 +1662,7 @@ is shown once and stored hashed (`State.APIKeys`).
   "go_version": "go1.27.4", "os": "linux", "arch": "amd64", "postgres_version": "18.7.0", "api": 1,
   "features": { "setup": true, "invite_probe": true, "invite_role": false, "invite_cancel": true, "rename": false,
                 "forced_promote": false, "cluster_name": false, "remote_dashboard": false,
-                "app_password": true, "set_address": true, "backups": true, "agents": false } }
+                "app_password": true, "set_address": true, "backups": true, "migrate": true, "agents": true } }
 ```
 
 `version` is `"dev"` for local builds. `api` is this document's version.
@@ -1418,6 +1715,10 @@ answers 501 `not_yet_available`). A missing key means `false`.
 | `backups_off`, `no_backup_node`, `not_data_node` | 409 | new (M7) | Backup now refused. |
 | `destination_failed` | 400 | new (M7) | The backup destination does not work from this node. |
 | `no_key` | 404 | new (M7) | Backups are not encrypted. |
+| `migrate_running` | 409 | new (D72) | Another move holds the cluster's lock (`details.by`), or a job runs on this computer. |
+| `live_not_main` | 409 | new (D72) | A live copy is started, switched and cancelled on the main node's computer (`details.main_node`). |
+| `no_live_copy`, `live_copying`, `nothing_to_cancel` | 409 | new (D72) | Cutover or cancel with nothing to act on, or before the first copy is done. |
+| `source_*`, `extension_*`, `target_*`, `live_*`, … | 400 | new (D72) | `POST /v1/migrate` refused by its check: the problem's or the first blocker's code (§13a table), `details.blockers`. |
 | `not_yet_available` | 501 | new | Feature arrives later (`details.milestone`). |
 
 ---

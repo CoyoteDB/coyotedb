@@ -8,13 +8,38 @@ import { createStore } from './store';
 /** The agent port; dropped from button labels when it is this one. */
 export const DEFAULT_AGENT_PORT = '7481';
 
+/**
+ * The problems in the server's order: the agent puts the main computer
+ * being gone first, then problems, then warnings, and "no other computer
+ * answers" last unless an address changed (audit #1, orderProblems in
+ * internal/agent/problems.go).
+ */
 export function problemsOf(s: Pick<Status, 'problems'> | null | undefined): Problem[] {
-  const list = s?.problems ?? [];
-  // Problems before warnings, then in the server's order.
-  return [...list].sort((a, b) => sevRank(a) - sevRank(b));
+  return s?.problems ?? [];
 }
 
-const sevRank = (p: Problem) => (p.severity === 'problem' ? 0 : 1);
+/** How a banner is shown: secondary (one line, the rest behind Show details), without its fix line. */
+export interface ProblemView {
+  secondary?: boolean;
+  hideFix?: boolean;
+}
+
+/**
+ * Presentation only, every word still comes from the server: address advice
+ * without address evidence is secondary; the main computer's "fails over by
+ * itself where it can" is not shown where it cannot (two data computers, no
+ * witness).
+ */
+export function problemView(p: Problem, s: Pick<Status, 'problems' | 'nodes'>): ProblemView {
+  const list = s.problems ?? [];
+  if (p.code === 'peers_unreachable' && !list.some(isAddressProblem)) return { secondary: true };
+  if (p.code === 'main_unreachable') {
+    const data = s.nodes.filter((n) => n.role === 'data').length;
+    const witnesses = s.nodes.filter((n) => n.role === 'witness').length;
+    if (data === 2 && witnesses === 0) return { hideFix: true };
+  }
+  return {};
+}
 
 /** Warnings that are not already shown as a problem banner. */
 export function otherWarnings(s: Pick<Status, 'problems' | 'warnings'>): string[] {

@@ -33,7 +33,7 @@ func TestStorageMessage(t *testing.T) {
 				t.Fatal("test error does not match ErrStorage")
 			}
 			msg := storageMessage(tc.err, "fallback")
-			for _, w := range append(tc.want, "This node stopped to keep the data safe", "start this node again.") {
+			for _, w := range append(tc.want, "This computer stopped to keep the data safe", "start this computer again.") {
 				if !strings.Contains(msg, w) {
 					t.Errorf("message %q lacks %q", msg, w)
 				}

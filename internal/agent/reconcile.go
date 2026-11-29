@@ -599,6 +599,51 @@ func (a *Agent) ensureAppRole(ctx context.Context, st cluster.State) error {
 	return nil
 }
 
+// noReaderFault (COYOTE_TEST_FAULT, test only) makes the agent behave like
+// the release before D77 on the main computer: it never makes the reader
+// role. The integration tests use it to stand for a rolling update.
+const noReaderFault = "old-release-no-reader"
+
+// ensureReaderRole, on the primary: the read-only role of `coyote mcp`
+// (pg.ReaderUser, D77) exists exactly as it should, with CONNECT on every
+// database (also ones made since the last pass). It writes only when
+// something differs, so on a healthy cluster it is one catalog query. A
+// failure is logged (once per distinct error) and never blocks the
+// primary's other duties: the reader is not needed to serve the app.
+func (a *Agent) ensureReaderRole(ctx context.Context, st cluster.State) {
+	if st.PGSecrets == nil || st.PGSecrets.Superuser == "" {
+		return
+	}
+	if os.Getenv(faultEnv) == noReaderFault {
+		return // test only: a main computer on the release before D77
+	}
+	err := func() error {
+		c, err := a.node.Connect(ctx)
+		if err != nil {
+			return err
+		}
+		defer c.Close(context.Background())
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		changed, err := pg.EnsureReaderRole(cctx, c, pg.ReaderPassword(st.PGSecrets.Superuser))
+		if err != nil {
+			return err
+		}
+		if len(changed) > 0 {
+			a.log.Info("read-only role for coding agents ready", "role", pg.ReaderUser, "changed", strings.Join(changed, ", "))
+		}
+		return nil
+	}()
+	if err == nil {
+		a.readerErr = ""
+		return
+	}
+	if ctx.Err() == nil && err.Error() != a.readerErr {
+		a.readerErr = err.Error()
+		a.log.Warn("could not set up the read-only role for coding agents; will retry", "role", pg.ReaderUser, "err", err)
+	}
+}
+
 func (a *Agent) doStartStandby(ctx context.Context, st cluster.State) error {
 	if err := a.syncSecrets(st); err != nil {
 		return fatal(err)
@@ -995,29 +1040,9 @@ func (a *Agent) announceReady(st cluster.State) {
 		return
 	}
 	a.ready = true
-	_, role := a.currentPG()
-	a.say("")
-	switch {
-	case a.role == cluster.RoleWitness:
-		a.say("Witness %s is running: it votes in the cluster and keeps no data.", a.name)
-	default:
-		a.say("PostgreSQL %s is running on 127.0.0.1:%d.", pg.MajorVersion, a.pgPort)
-		if role == "primary" {
-			a.say("  Node:      %s, main node (primary)", a.name)
-		} else {
-			a.say("  Node:      %s, copy (read-only standby) of %s", a.name, a.primaryName(st))
-		}
-		a.say("  Connect:   %s", pg.ConnString(a.pgPort, "", false))
-		a.say("  Password:  %s conninfo --data-dir %s", brand.Command, quoteArg(a.node.StateDir))
-		label := "Backups:"
-		for _, l := range a.backupBanner(st) {
-			a.say("  %-10s %s", label, l)
-			label = ""
-		}
+	for _, l := range a.readyLines(st) {
+		a.say("%s", l)
 	}
-	a.say("  Add nodes: %s invite --data-dir %s", brand.Command, quoteArg(a.node.StateDir))
-	a.say("  Logs:      %s", a.node.LogDir())
-	a.say("Press Ctrl-C to stop.")
 }
 
 // standbyDuties: announce streaming; after every change of primary, check

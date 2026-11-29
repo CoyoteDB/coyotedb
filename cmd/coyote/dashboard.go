@@ -34,12 +34,12 @@ func cmdDashboard(args []string, stdout, stderr io.Writer) int {
 	ctlPort := controlPortFlag(fs)
 	noOpen := fs.Bool("no-open", false, "only print the sign-in link, do not open a browser")
 	host := fs.String("host", "", "host name in the link: 127.0.0.1 (default), localhost or ::1")
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
 	if errors.Is(err, control.ErrNotRunning) && !isClusterNode(node) {
-		fmt.Fprintf(stderr, "This computer is not set up yet. Run `%s setup%s` to set it up in your browser (or `%s up` to create a cluster right here).\n",
+		fmt.Fprintf(stderr, "This computer is not set up yet. Run `%s setup%s` to set it up in your browser (or `%s up` to start a new database right here).\n",
 			brand.Command, dataDirHint(*dataDir), brand.Command)
 		return 3
 	}
@@ -68,7 +68,7 @@ func cmdDashboard(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if opened {
-		fmt.Fprintf(stdout, "Opening the %s dashboard in your browser.\nIf it does not open, use this link on this computer (it works once, for 2 minutes):\n\n%s\n", brand.Product, link.URL)
+		fmt.Fprintf(stdout, "Opening the %s control panel in your browser.\nIf it does not open, use this link on this computer (it works once, for 2 minutes):\n\n%s\n", brand.Product, link.URL)
 	} else {
 		fmt.Fprintf(stdout, "Open this link in a browser on this computer (it works once, for 2 minutes):\n\n%s\n", link.URL)
 	}

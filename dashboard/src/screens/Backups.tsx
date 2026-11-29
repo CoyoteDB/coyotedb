@@ -11,6 +11,8 @@ import * as I from '../components/icons';
 import { Busy, CodeBlock, ConfirmDialog, CopyButton, Notice, toast, useNow } from '../components/ui';
 import {
   backupHeadline,
+  backupIssue,
+  backupNextStep,
   days,
   draftRequest,
   durWords,
@@ -98,7 +100,7 @@ export function Backups() {
       <>
         <div class="page-head">
           <h1>Backups</h1>
-          <p>This computer is a witness: it holds no data, so it keeps no backups. Open the dashboard on one of your data computers to see and change them.</p>
+          <p>This computer is a witness: it holds no data, so it keeps no backups. Open the control panel on one of your data computers to see and change them.</p>
         </div>
       </>
     );
@@ -170,9 +172,10 @@ function BackupsLive({ data, reload }: { data: BackupsT; reload: (refresh?: bool
   };
 
   const keep = durWords(data.schedule.keep);
+  const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   let sentence: ComponentChildren;
   if (!s.enabled) sentence = OFF_CONSEQUENCE;
-  else if (s.problem) sentence = s.problem;
+  else if (s.problem) sentence = `${upperFirst(backupIssue(s, now))} ${backupNextStep(s)}`;
   else if (s.restorable) sentence = <>You can go back to any moment from {stamp(s.restorable.from, now)} to {ago(s.restorable.to, now)}.</>;
   else sentence = 'Every change is already being saved. Once the first full copy is done, you can go back to any moment after it.';
 
@@ -188,10 +191,11 @@ function BackupsLive({ data, reload }: { data: BackupsT; reload: (refresh?: bool
           <p class="sentence" aria-live="polite">
             {sentence}
           </p>
-          {s.problem && s.last_error && s.last_error !== s.problem.replace(/^Backups: /, '') && (
+          {s.problem && (
             <details class="said" style={{ margin: '-8px 0 16px' }}>
               <summary>What CoyoteDB reported</summary>
-              <p>{s.last_error}</p>
+              <p>{s.problem}</p>
+              {s.last_error && s.last_error !== s.problem.replace(/^Backups: /, '') && <p>{s.last_error}</p>}
             </details>
           )}
           <div class="btn-row">
@@ -258,7 +262,7 @@ function BackupsLive({ data, reload }: { data: BackupsT; reload: (refresh?: bool
             )}
             {!!s.archive.conflicts && (
               <>
-                <dt>Kept aside after a failover</dt>
+                <dt>Kept aside after a takeover</dt>
                 <dd>{s.archive.conflicts} segments (normal after a switch-over)</dd>
               </>
             )}

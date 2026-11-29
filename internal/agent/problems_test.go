@@ -38,7 +38,7 @@ func TestAddressGoneProblem(t *testing.T) {
 	now := time.Date(2026, 11, 24, 14, 3, 10, 0, time.UTC)
 	r := addrReport{Recorded: []string{"192.168.1.20:7481"}, Gone: []string{"192.168.1.20:7481"}, Now: []string{"192.168.1.35:7481"}, Since: now.Add(-time.Minute)}
 	p := addressProblem("node2", r, "node1", false, false, true, now.Add(-2*time.Second), now)
-	want := "node2's address changed: it was 192.168.1.20, it is now 192.168.1.35. The cluster still records 192.168.1.20, so the other computers cannot reach it."
+	want := "node2's address changed: it was 192.168.1.20, it is now 192.168.1.35. The others still use 192.168.1.20, so they cannot reach it."
 	if p.Code != codeAddressGone || p.Severity != sevProblem || p.Node != "node2" || p.Summary != want {
 		t.Fatalf("problem: %+v", p)
 	}

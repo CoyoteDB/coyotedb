@@ -195,7 +195,7 @@ func (s *sessionStore) Public(r *http.Request) bool {
 func (s *sessionStore) BearerOnly(r *http.Request) bool {
 	p := r.URL.Path
 	switch {
-	case strings.HasPrefix(p, "/v1/dev/"), p == "/v1/session/links", p == "/v1/conninfo":
+	case strings.HasPrefix(p, "/v1/dev/"), p == "/v1/session/links", p == "/v1/conninfo", p == "/v1/conninfo/reader":
 		return true
 	}
 	return false

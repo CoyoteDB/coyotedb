@@ -2,7 +2,7 @@
 // confirm dialogs and toasts.
 import type { ComponentChildren, TargetedEvent } from 'preact';
 import { useEffect, useId, useRef, useState } from 'preact/hooks';
-import { TONE_LABEL, type Tone } from '../lib/health';
+import { TONE_LABEL, TONE_SHORT, type Tone } from '../lib/health';
 import { createStore, useStore } from '../lib/store';
 import { linkClick } from '../lib/router';
 import * as I from './icons';
@@ -53,6 +53,7 @@ export function StatusPill({ tone, big, label }: { tone: Tone; big?: boolean; la
     <span class={`pill tone-${tone}${big ? ' big' : ''}`}>
       <I.ToneIcon tone={tone} />
       <span class="pill-text">{label ?? TONE_LABEL[tone]}</span>
+      <span class="pill-short" aria-hidden="true">{TONE_SHORT[tone]}</span>
     </span>
   );
 }

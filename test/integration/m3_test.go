@@ -353,10 +353,16 @@ func TestM3JoinWitnessStatusControl(t *testing.T) {
 		return true
 	})
 	human := a.mustCLI("status")
-	for _, s := range []string{"Main node: node-a", "node-b", "wit", "witness"} {
+	for _, s := range []string{"COMPUTER", "node-a (this)", "main", "node-b", "copy", "wit", "witness"} {
 		if !strings.Contains(human, s) {
 			t.Fatalf("status lacks %q:\n%s", s, human)
 		}
+	}
+	if strings.Contains(human, "Term") || strings.Contains(human, "Leader") {
+		t.Fatalf("technical words in the plain status:\n%s", human)
+	}
+	if d := a.mustCLI("status", "--details"); !strings.Contains(d, "Main node: node-a") {
+		t.Fatalf("status --details lacks the technical view:\n%s", d)
 	}
 
 	// 11. Control channel: no token → 401; not reachable off loopback.
@@ -467,7 +473,7 @@ func TestM3SyncWaitsAndRestartOrder(t *testing.T) {
 	stopAll(b, a)
 	b.launch("up", "")
 	a.restart()
-	b.waitOut("Press Ctrl-C to stop.", 2*time.Minute)
+	b.waitOut("Keep this window open: closing it (or Ctrl-C) stops", 2*time.Minute)
 	waitFor(t, 60*time.Second, "A primary, B streaming", func() bool { return a.isPrimary() && b.isStreaming() })
 	if strings.Contains(b.a.out.String(), "Copying") || strings.Contains(a.a.out.String(), "Copying") {
 		t.Fatal("a restart re-cloned")
@@ -562,7 +568,7 @@ func TestM3SwitchUnderLoad(t *testing.T) {
 	waitFor(t, 30*time.Second, "writes before the switch", func() bool { mu.Lock(); defer mu.Unlock(); return len(acked) > 200 })
 
 	out := a.dev("switch", "--to", "node-b")
-	if !strings.Contains(out, "node-b is now the main node") {
+	if !strings.Contains(out, "node-b is now the main computer") {
 		t.Fatalf("switch: %s", out)
 	}
 	mu.Lock()
@@ -611,7 +617,7 @@ func TestM3CrashSwitchIsolatedRejoin(t *testing.T) {
 	a.crash()
 
 	out := w.dev("switch", "--to", "node-b")
-	if !strings.Contains(out, "node-b is now the main node") {
+	if !strings.Contains(out, "node-b is now the main computer") {
 		t.Fatalf("switch: %s", out)
 	}
 	insertRange(t, b.conn(), 600, 609, "new-primary-")
@@ -731,12 +737,12 @@ func TestM3LeaveRemove(t *testing.T) {
 	})
 
 	// Removing the main node is refused.
-	if out, err := b.cli("remove", "node-a"); err == nil || !strings.Contains(out, "main node") {
+	if out, err := b.cli("remove", "node-a"); err == nil || !strings.Contains(out, "main computer") {
 		t.Fatalf("remove primary: %v\n%s", err, out)
 	}
 
 	// Remove C (it is in the sync set): its agent stops Postgres and says why.
-	out := a.mustCLI("remove", "node-c")
+	out := a.mustCLI("remove", "node-c", "--yes")
 	if !strings.Contains(out, "Removed node-c") {
 		t.Fatalf("remove: %s", out)
 	}
@@ -762,8 +768,8 @@ func TestM3LeaveRemove(t *testing.T) {
 	}
 
 	// B leaves.
-	out = b.mustCLI("leave")
-	if !strings.Contains(out, "Left the cluster") {
+	out = b.mustCLI("leave", "--yes")
+	if !strings.Contains(out, "This computer left the database") {
 		t.Fatalf("leave: %s", out)
 	}
 	select {
@@ -786,14 +792,18 @@ func TestM3LeaveRemove(t *testing.T) {
 
 // TestM3RemoveDuringSyncAdd: `remove` runs while the controller is adding
 // that very node to the sync set (its write proposed, not yet applied).
-// The voters' Raft logs are held up for a few seconds from the moment
-// node-c is admitted, so the controller's add of node-c waits in Raft and
-// the remove starts inside that window. The remove must still hand node-c
-// over and succeed (D59).
+// The controller is held at the start of its add of node-c; the voters'
+// Raft logs are then held up for a few seconds and the add let go, so the
+// add waits in Raft and the remove starts inside that window. The remove
+// must still hand node-c over and succeed (D59).
 func TestM3RemoveDuringSyncAdd(t *testing.T) {
 	root := t.TempDir()
+	release := filepath.Join(root, "release-sync-add")
 	stall := []string{"COYOTE_TEST_RAFT_STALL_FILE=raft-stall"}
 	a, b, c := newCNode(t, root, "node-a"), newCNode(t, root, "node-b"), newCNode(t, root, "node-c")
+	// node-b enters the sync set by make-eligible (a one-copy cluster), so
+	// the hold below is node-c's add.
+	a.env = []string{"COYOTE_TEST_HOLD=sync-add-before-r=" + release}
 	b.env, c.env = stall, stall
 	a.bootstrap()
 	itemsOn(t, a.conn())
@@ -802,13 +812,15 @@ func TestM3RemoveDuringSyncAdd(t *testing.T) {
 		return memberNamed(a.clusterStatus(), "node-b").InSyncSet
 	})
 
-	// node-c joins. Once it is admitted, and before it streams (the
-	// controller adds it only then), node-b's and node-c's Raft log writes
-	// are held up for 4 s, below the lease's tolerance for a stalled disk
-	// (D33). The leader, node-a, keeps working, so the controller's
-	// sync-set write for node-c is proposed at once, but with two of the
-	// three voters stalled it cannot commit: the remove below starts
-	// while that write is on its way and node-a's state does not show it.
+	// node-c joins, clones and streams; the controller on node-a (the Raft
+	// leader) plans to add it and stops at the hold. Only then are node-b's
+	// and node-c's Raft log writes held up, for 4 s: below the lease's
+	// tolerance for a stalled disk (D33), so the window cannot also cover
+	// the clone and the start, which take 1 to 5 s. The leader keeps
+	// working, so once let go the controller's sync-set write is proposed
+	// at once, but with two of the three voters stalled it cannot commit:
+	// the remove below starts while that write is on its way and node-a's
+	// state does not show it.
 	if s := a.clusterStatus(); s.Cluster.LeaderName != "node-a" {
 		t.Fatalf("the Raft leader is %q, not node-a", s.Cluster.LeaderName)
 	}
@@ -816,17 +828,22 @@ func TestM3RemoveDuringSyncAdd(t *testing.T) {
 	code := a.invite()
 	c.launch("join", code)
 	c.waitOut("Joined.", 3*time.Minute)
+	a.waitOut("Test hold point reached: sync-add-before-r", 2*time.Minute)
+	if l := agentLog(a)[logLen[a]:]; !strings.Contains(l, "step=sync-add") || !strings.Contains(l, "node-c is streaming and caught up") {
+		t.Fatal("the controller is held, but not in an add of node-c")
+	}
 	end := time.Now().Add(4 * time.Second)
 	for _, n := range []*cnode{b, c} {
 		if err := os.WriteFile(filepath.Join(n.dir, "cluster", "raft-stall"), []byte(strconv.FormatInt(end.UnixNano(), 10)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	waitFor(t, 4*time.Second, "the controller starting to add node-c to the sync set", func() bool {
-		return strings.Contains(agentLog(a)[logLen[a]:], "step=sync-add")
-	})
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.waitOut("Test hold point released: sync-add-before-r", 2*time.Second)
 	if time.Until(end) < time.Second {
-		t.Fatalf("the controller started adding node-c only %s before the stall ends; the race cannot be set up", time.Until(end))
+		t.Fatalf("the controller went on adding node-c only %s before the stall ends; the race cannot be set up", time.Until(end))
 	}
 	// node-a's own view does not show node-c in the sync set yet: the add
 	// is on its way, not applied.
@@ -834,7 +851,7 @@ func TestM3RemoveDuringSyncAdd(t *testing.T) {
 		t.Fatal("node-c is already in the sync set; the race was not produced")
 	}
 
-	out := a.mustCLI("remove", "node-c")
+	out := a.mustCLI("remove", "node-c", "--yes")
 	if !strings.Contains(out, "Removed node-c") {
 		t.Fatalf("remove: %s", out)
 	}

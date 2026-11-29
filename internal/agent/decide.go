@@ -126,7 +126,7 @@ func decide(o observed) action {
 			return action{kind: actClearFence}
 		case self:
 			return wait("This node was a main node before and must rejoin as a copy first, but the cluster still names it as the main node. " +
-				"Its database stays stopped. Make another node the main one (coyote dev switch --to <node>).")
+				"Its database stays stopped. Make another computer the main one: coyote switch --to COMPUTER.")
 		case o.Primary == "":
 			return wait("Waiting for the cluster to name a main node before rejoining as a copy…")
 		case o.Marker == "cloning" && !o.Initialized:
@@ -200,7 +200,7 @@ func decide(o observed) action {
 		return action{kind: actStartPrimary}
 	case self:
 		return action{kind: actFence, reason: "The cluster names this node as the main node for a newer term than its data was main in; " +
-			"its data may be missing writes, so it will not start as the main node. Make another node the main one (coyote dev switch --to <node>)."}
+			"its data may be missing writes, so it will not start as the main node. Make another computer the main one: coyote switch --to COMPUTER."}
 	case o.Primary == "":
 		return wait("No node is the main node right now; this node's database stays stopped.")
 	}

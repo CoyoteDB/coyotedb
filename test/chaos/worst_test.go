@@ -61,7 +61,7 @@ var worstScenarios = []Scenario{
 	{Name: "worst-corrupt-copy-main-dies-at-detection", Topo: TwoWitness, Body: corruptCopyMainDiesAtDetection},
 	{Name: "worst-corrupt-copy-wal", Topo: TwoWitness, Body: corruptCopyWAL},
 	// ---- mid-operation ----
-	joinKill("worst-power-cut-join-contacting", "Joining the cluster as"),
+	joinKill("worst-power-cut-join-contacting", "Joining the database as"),
 	joinKill("worst-power-cut-join-joined", "Joined."),
 	joinKill("worst-power-cut-join-cloning", "  50%"),
 	joinKill("worst-power-cut-join-copied", "Copy complete."),
@@ -796,7 +796,7 @@ func joinKill(name, line string) Scenario {
 		}
 		r.Let(2 * time.Second)
 		t1 := r.C.Log.Mark("same join command again on " + d.Name)
-		d.launchReady(cmd, code, "Press Ctrl-C to stop.", 5*time.Minute)
+		d.launchReady(cmd, code, "Keep this window open: closing it (or Ctrl-C) stops", 5*time.Minute)
 		r.C.Log.Event("%s finished the join after the cut: %s", d.Name, time.Since(t1).Round(time.Millisecond))
 		r.waitBack(d, r.Primary(), t1, 4*time.Minute)
 		r.expectSameData(d, r.Primary())

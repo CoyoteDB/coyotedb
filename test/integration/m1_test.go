@@ -148,12 +148,12 @@ func (a *agent) waitReady(t *testing.T, within time.Duration) bool {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
-		if strings.Contains(a.out.String(), "Press Ctrl-C to stop.") {
+		if strings.Contains(a.out.String(), "Keep this window open: closing it (or Ctrl-C) stops") {
 			return true
 		}
 		select {
 		case <-a.exited:
-			return strings.Contains(a.out.String(), "Press Ctrl-C to stop.")
+			return strings.Contains(a.out.String(), "Keep this window open: closing it (or Ctrl-C) stops")
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -206,7 +206,7 @@ func startCoyoteDB(t *testing.T, args ...string) *agent {
 	// First run may download ~90 MB.
 	deadline := time.Now().Add(10 * time.Minute)
 	for time.Now().Before(deadline) {
-		if strings.Contains(a.out.String(), "Press Ctrl-C to stop.") {
+		if strings.Contains(a.out.String(), "Keep this window open: closing it (or Ctrl-C) stops") {
 			return a
 		}
 		select {
@@ -306,8 +306,10 @@ func TestUpQueryStopRestart(t *testing.T) {
 
 	a := startAgent(t, dataDir, port)
 	onePostmaster(t, pgdata)
-	if !strings.Contains(a.out.String(), fmt.Sprintf("127.0.0.1:%d", port)) {
-		t.Fatalf("status line missing port:\n%s", a.out.String())
+	// The ready lines say how to connect an app (conninfo), never the
+	// administrator string (audit #3).
+	if !strings.Contains(a.out.String(), "Connect your app:  coyote conninfo") || strings.Contains(a.out.String(), fmt.Sprintf("@127.0.0.1:%d", port)) {
+		t.Fatalf("ready lines:\n%s", a.out.String())
 	}
 	pw, _ := os.ReadFile(filepath.Join(dataDir, "superuser.password"))
 	if strings.Contains(a.out.String(), strings.TrimSpace(string(pw))) {
@@ -361,7 +363,7 @@ func TestUpQueryStopRestart(t *testing.T) {
 
 	// Restart: same data, no re-init, row still there.
 	a2 := startAgent(t, dataDir, port)
-	if strings.Contains(a2.out.String(), "Creating a new database") || strings.Contains(a2.out.String(), "Downloading") {
+	if strings.Contains(a2.out.String(), "new database") || strings.Contains(a2.out.String(), "Downloading") {
 		t.Fatalf("second run should reuse download and data:\n%s", a2.out.String())
 	}
 	c2 := connect(t, dataDir)
@@ -533,16 +535,21 @@ func TestSecondAgentWaitsForLock(t *testing.T) {
 	if err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for !strings.Contains(out.String(), "Waiting") {
-		if time.Now().After(deadline) {
-			t.Fatalf("second agent did not wait on the lock:\n%s", out.String())
+	// The first one answers, so the second says so at once and exits 0
+	// (audit #7) instead of waiting for the lock.
+	done := make(chan error, 1)
+	go func() { done <- b.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil || !strings.Contains(out.String(), "CoyoteDB is already running here") {
+			t.Fatalf("second agent: %v\n%s", err, out.String())
 		}
-		time.Sleep(25 * time.Millisecond) // polling interval
+	case <-time.After(30 * time.Second):
+		_ = interrupt(b.Process)
+		<-done
+		t.Fatalf("second agent did not exit at once:\n%s", out.String())
 	}
 	onePostmaster(t, pgdata)
-	_ = interrupt(b.Process)
-	_ = b.Wait()
 	onePostmaster(t, pgdata)
 	a.stop(t)
 	waitNoProcs(t, pgdata, 5*time.Second)

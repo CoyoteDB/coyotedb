@@ -63,7 +63,7 @@ test('setup: backups on by default, in a folder next to the data, with details',
   await expect(panel).toContainText('On: every change is saved');
   await expect(panel).toContainText('/var/lib/coyote/node-a-backups');
   await shot(page, 'backups-setup-success-default-1440-light');
-  await page.getByRole('button', { name: /Go to the dashboard/ }).click();
+  await page.getByRole('button', { name: /Open the control panel/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('All good');
   await expect(page.getByText(/Backups · First backup soon/)).toBeVisible();
   expect(failed).toEqual([]);
@@ -110,9 +110,9 @@ test('setup: another folder or disk is checked by the agent as it is typed', asy
   await startAndWait(page);
   // Encrypted folder: a new key, shown once, saved before going on.
   await expect(page.getByRole('textbox', { name: 'Backup key' })).toContainText('cybk-');
-  await expect(page.getByRole('button', { name: /Go to the dashboard/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Open the control panel/ })).toBeDisabled();
   await page.getByLabel('I saved the backup key somewhere safe').check();
-  await expect(page.getByRole('button', { name: /Go to the dashboard/ })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Open the control panel/ })).toBeEnabled();
   expect(bodies.map((b) => JSON.parse(b))).toEqual([{ kind: 'folder', folder: '/mnt/usb/coyote-backups', encrypt: true }]);
   await expect(page.getByText('/mnt/usb/coyote-backups')).toBeVisible();
   expect(problems).toEqual([]);
@@ -164,7 +164,7 @@ test('setup: cloud storage needs a passing test, then shows the key once', async
   await expect(page.getByRole('textbox', { name: 'Backup key' })).toContainText('cybk-');
   await expect(page.getByText(/It is shown once/)).toBeVisible();
   await expect(page.getByText('s3://bakery-backups/coyote (https://s3.us-west-004.backblazeb2.com)')).toBeVisible();
-  const go1 = page.getByRole('button', { name: /Go to the dashboard/ });
+  const go1 = page.getByRole('button', { name: /Open the control panel/ });
   await expect(go1).toBeDisabled();
   await axe(page, 'setup s3 key');
   await shot(page, 'backups-setup-key-1440-light');
@@ -187,7 +187,7 @@ test('setup: not now says what it costs, and backups end up off', async ({ page,
   await page.getByRole('button', { name: 'Continue without backups' }).click();
   await startAndWait(page);
   await expect(page.getByText(/Backups are off\. Nothing is saved/)).toBeVisible();
-  await page.getByRole('button', { name: /Go to the dashboard/ }).click();
+  await page.getByRole('button', { name: /Open the control panel/ }).click();
   await expect(page.getByText(/Backups · Off/)).toBeVisible();
   await page.getByRole('link', { name: 'Turn on' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Backups are off.');
@@ -205,7 +205,7 @@ test('setup: a joining computer follows the cluster’s backups, no questions', 
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: /How will the other computers reach this one/ })).toBeVisible();
-  await expect(page.getByText(/Backups follow the cluster’s settings: nothing to choose here/)).toBeVisible();
+  await expect(page.getByText(/Backups follow your database’s settings: nothing to choose here/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Keep backups of your data' })).toHaveCount(0);
 });
 
@@ -214,7 +214,7 @@ test('setup: a joining computer follows the cluster’s backups, no questions', 
 const PAGE_STATES: { id: string; title: string | RegExp; sentence: RegExp; card: RegExp }[] = [
   { id: 'two-healthy', title: 'Backups are on and working.', sentence: /You can go back to any moment from/, card: /Backups · Healthy/ },
   { id: 'backups-first', title: /The first full backup is taken at/, sentence: /Every change is already being saved/, card: /Backups · First backup soon/ },
-  { id: 'backups-attention', title: 'Backups need attention.', sentence: /Saving changes to the backup has failed since/, card: /Backups · Needs attention/ },
+  { id: 'backups-attention', title: 'Backups need attention.', sentence: /Saving changes has failed since .*Check that the drive with the backup folder is plugged in/, card: /Backups · Needs attention/ },
   { id: 'backups-off', title: 'Backups are off.', sentence: /Nothing is saved/, card: /Backups · Off/ },
   { id: 'backups-s3', title: 'Backups are on and working.', sentence: /You can go back to any moment from/, card: /Backups · Healthy/ },
 ];

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { api, ApiError, errorMessage } from '../api/client';
 import type { AddressProbe, MemberView, NodeInfo, Problem, Settings as SettingsT } from '../api/types';
 import * as I from '../components/icons';
+import { backgroundWord, KeepRunning } from '../components/KeepRunning';
 import { ProblemBanner } from '../components/ProblemBanner';
 import { A, Busy, ConfirmDialog, Notice, toast } from '../components/ui';
 import { hasFeature } from '../lib/features';
@@ -41,7 +42,7 @@ export function Settings() {
       {err && <Notice kind="bad" title="Could not load the settings"><p>{err}</p></Notice>}
       {settings && <General settings={settings} onSaved={setSettings} dataCount={status?.nodes.filter((n) => n.role === 'data').length ?? 1} canName={hasFeature(version, 'cluster_name')} />}
       {status && <Computers nodes={status.nodes} problems={status.problems ?? []} canRename={hasFeature(version, 'rename')} canSetAddress={hasFeature(version, 'set_address')} />}
-      {node && <ThisComputer node={node} onChange={setNode} canRemote={hasFeature(version, 'remote_dashboard')} />}
+      {node && <ThisComputer node={node} onChange={setNode} canRemote={hasFeature(version, 'remote_dashboard')} container={version?.container} />}
       {status && <DangerZone self={status.nodes.find((n) => n.this)} />}
       {version && (
         <section class="section panel quiet" aria-labelledby="about-h">
@@ -96,7 +97,7 @@ function General({ settings, onSaved, dataCount, canName }: { settings: Settings
         <div class="field" style={{ marginTop: '12px' }}>
           <label for="cname">Name</label>
           <input id="cname" class="input" maxLength={64} value={name} placeholder="Your database" onInput={(e) => setName(e.currentTarget.value)} />
-          <p class="hint">Shown at the top of the dashboard on every computer.</p>
+          <p class="hint">Shown at the top of the control panel on every computer.</p>
         </div>
       )}
       <fieldset class="field" style={{ border: 0, padding: 0, margin: canName ? '24px 0 0' : '12px 0 0' }}>
@@ -110,7 +111,7 @@ function General({ settings, onSaved, dataCount, canName }: { settings: Settings
             <input type="radio" name="mode" checked={mode === 'degrade_after'} onChange={() => setMode('degrade_after')} />
             <span class="c-title">Keep going <span class="tag">Recommended</span></span>
             <div class="c-body">
-              Wait a little for the copy to come back, then carry on alone. Your apps keep working; the dashboard shows “Running on one copy” until the copy is back.
+              Wait a little for the copy to come back, then carry on alone. Your apps keep working; the control panel shows “Running on one copy” until the copy is back.
               {mode === 'degrade_after' && (
                 <div class="field" style={{ marginTop: '10px' }}>
                   <label class="small" for="wait">Wait for</label>
@@ -169,8 +170,8 @@ function Computers({ nodes, problems, canRename, canSetAddress }: { nodes: Membe
   const removeConsequences = (m: MemberView): string[] => {
     const out = [`${m.name}’s database stops and it can no longer connect to the others. Its files stay on that computer.`];
     if (m.role === 'data' && dataCount === 2) out.push(`Your data will be on one computer only: if it stops, the database stops.`);
-    if (m.role === 'data' && dataCount === 3 && witnesses === 0) out.push('With two data computers left and no witness, switch-over is no longer automatic.');
-    if (m.role === 'witness' && dataCount === 2) out.push('Switch-over will no longer happen by itself: you will have to press Switch over if the main computer stops.');
+    if (m.role === 'data' && dataCount === 3 && witnesses === 0) out.push('With two data computers left and no witness, a copy no longer takes over by itself: if the main computer stops, the database waits until it is back.');
+    if (m.role === 'witness' && dataCount === 2) out.push('A copy no longer takes over by itself: if the main computer stops, the database waits until it is back.');
     out.push('To bring it back later, make a new invite code; it copies the data again.');
     return out;
   };
@@ -197,7 +198,7 @@ function Computers({ nodes, problems, canRename, canSetAddress }: { nodes: Membe
               <strong>{m.name}</strong>
               {m.this && <span class="muted"> · this computer</span>}
               <div class="muted small">
-                {m.primary ? 'Main node' : m.role === 'witness' ? 'Witness' : 'Copy'} · {platformLabel(m.platform)}
+                {m.primary ? 'Main computer' : m.role === 'witness' ? 'Witness: holds no data; it only helps the others agree' : 'Copy'} · {platformLabel(m.platform)}
               </div>
               {m.addresses.length > 0 && (
                 <div class="muted small" style={{ overflowWrap: 'anywhere' }}>
@@ -223,7 +224,7 @@ function Computers({ nodes, problems, canRename, canSetAddress }: { nodes: Membe
         ))}
       </ul>
       {nodes.some((n) => n.primary && !n.this) && (
-        <p class="muted small" style={{ marginBottom: 0 }}>To remove the main node, switch over to another computer first.</p>
+        <p class="muted small" style={{ marginBottom: 0 }}>To remove the main computer, switch over to another computer first.</p>
       )}
 
       <AddressDialog member={addrFor} initial={addrInitial} onClose={() => openAddr(null)} />
@@ -261,7 +262,7 @@ function Computers({ nodes, problems, canRename, canSetAddress }: { nodes: Membe
       <ConfirmDialog
         open={!!remove}
         danger
-        title={`Remove ${remove?.name ?? ''} from the cluster?`}
+        title={`Remove ${remove?.name ?? ''} from this database?`}
         confirmLabel={`Remove ${remove?.name ?? ''}`}
         typeToConfirm={remove?.name}
         busy={busy}
@@ -289,7 +290,7 @@ function Computers({ nodes, problems, canRename, canSetAddress }: { nodes: Membe
   );
 }
 
-function ThisComputer({ node, onChange, canRemote }: { node: NodeInfo; onChange: (n: NodeInfo) => void; canRemote: boolean }) {
+function ThisComputer({ node, onChange, canRemote, container }: { node: NodeInfo; onChange: (n: NodeInfo) => void; canRemote: boolean; container?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   return (
@@ -309,19 +310,25 @@ function ThisComputer({ node, onChange, canRemote }: { node: NodeInfo; onChange:
         <dt>Apps connect on port</dt>
         <dd>{node.ports.postgres}</dd>
         <dt>Runs in the background</dt>
-        <dd>{node.service ? 'Yes, starts with the computer' : 'No, only while started by hand'}</dd>
+        <dd>{backgroundWord(node, container)}</dd>
         {!canRemote && (
           <>
-            <dt>Dashboard</dt>
+            <dt>Control panel</dt>
             <dd>Opens on this computer only</dd>
           </>
         )}
       </dl>
+      {/* Its next step (audit #4): what keeps it running. */}
+      {!node.service && (
+        <div style={{ marginTop: '16px' }} id="keep-running">
+          <KeepRunning node={node} container={container} />
+        </div>
+      )}
       {canRemote && (<>
       <hr class="divider" />
       <div class="switch-row">
         <div>
-          <div style={{ fontWeight: 500 }} id="remote-l">Open this dashboard from other devices</div>
+          <div style={{ fontWeight: 500 }} id="remote-l">Open this control panel from other devices</div>
           <p class="hint" style={{ margin: '4px 0 0', color: 'var(--muted)' }} id="remote-d">
             For checking on your phone over your VPN or home network. Signing in still needs a one-time link: run <code>coyote dashboard --host {node.advertise[0]?.replace(/:\d+$/, '') ?? 'ADDRESS'}</code>. Never offered on a public internet address.
           </p>
@@ -338,7 +345,7 @@ function ThisComputer({ node, onChange, canRemote }: { node: NodeInfo; onChange:
               setErr('');
               try {
                 onChange(await api.setNode({ dashboard_remote: on }));
-                toast(on ? 'The dashboard can now be opened from your other devices.' : 'The dashboard opens on this computer only.');
+                toast(on ? 'The control panel can now be opened from your other devices.' : 'The control panel opens on this computer only.');
               } catch (e2) {
                 setErr(errorMessage(e2));
               } finally {
@@ -460,23 +467,23 @@ function DangerZone({ self }: { self?: MemberView }) {
       <div class="danger-zone">
         <div class="dz-row">
           <div class="dz-text">
-            <strong>Leave the cluster</strong>
+            <strong>Take this computer out</strong>
             <p>
               {isMain
-                ? 'This computer is the main node. Switch over to another computer first, then it can leave.'
+                ? 'This computer is the main computer. Switch over to another computer first, then it can leave.'
                 : 'This computer stops its database and leaves. Its files stay here; the others carry on without it.'}
             </p>
           </div>
           <button type="button" class="btn danger-ghost" disabled={isMain} onClick={() => { setErr(''); setOpen(true); }}>
-            Leave…
+            Take it out…
           </button>
         </div>
       </div>
       <ConfirmDialog
         open={open}
         danger
-        title={`Take ${self.name} out of the cluster?`}
-        confirmLabel="Leave the cluster"
+        title={`Take ${self.name} out of this database?`}
+        confirmLabel="Take it out"
         typeToConfirm={self.name}
         busy={busy}
         error={err}

@@ -1,180 +1,196 @@
-// Coding agents / MCP (M7). Wired to the contract; until the agent serves
-// it (501 not_yet_available), a calm "later version" state.
-import { useEffect, useState } from 'preact/hooks';
-import { api, ApiError, errorMessage } from '../api/client';
+// Coding agents (D71): `coyote mcp` over stdio, set up per project folder
+// with `coyote agent-setup`. Nothing to switch on here and no keys: the
+// coding tool starts the server on a computer of this database, which
+// reads its access from the data folder like every coyote command. This
+// page only explains, so it calls no API.
+import type { ComponentChildren } from 'preact';
+import { A, CodeBlock, Notice } from '../components/ui';
 import { hasFeature } from '../lib/features';
-import type { AgentKey, Agents as AgentsT } from '../api/types';
-import { A, Busy, CodeBlock, ConfirmDialog, Notice, toast, useNow } from '../components/ui';
-import { ago } from '../lib/format';
 import { useStore } from '../lib/store';
 import { store } from '../state';
 import { Later } from './Backups';
 
+/** The tools `coyote agent-setup` writes for, and where (cmd/coyote/agentsetup.go). */
+const TOOLS: { name: string; file: string; note: string }[] = [
+  { name: 'Claude Code', file: '.mcp.json', note: 'asks you once to allow it' },
+  { name: 'Codex', file: '.codex/config.toml', note: 'read in projects Codex trusts' },
+  { name: 'Cursor', file: '.cursor/mcp.json', note: '' },
+  { name: 'Other agents', file: 'AGENTS.md', note: 'a short block on how to use the database' },
+];
+
+/** The container name of the Docker commands this program prints (container.go dockerJoin). */
+const DOCKER_EXEC = 'docker exec -i coyote coyote mcp';
+
+function Cmd({ code, title = 'Terminal, in your project folder' }: { code: string; title?: string }) {
+  return (
+    <CodeBlock title={title} code={code} what="command">
+      <span class="prompt">$ </span>
+      {code}
+    </CodeBlock>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: ComponentChildren }) {
+  return (
+    <section class="section panel" aria-labelledby={`ag-${n}`}>
+      <h2 id={`ag-${n}`} class="section-title">
+        <span class="muted">{n}.</span> {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
 export function Agents() {
-  const [data, setData] = useState<AgentsT | null>(null);
-  const [state, setState] = useState<'loading' | 'ok' | 'later' | 'error'>('loading');
-  const [err, setErr] = useState('');
   const version = useStore(store, (st) => st.version);
-  const load = () => {
-    // The agent says it does not serve this yet: no request, no 501.
-    if (version && !hasFeature(version, 'agents')) {
-      setState('later');
-      return Promise.resolve();
-    }
-    return api.agents().then(
-      (d) => {
-        setData(d);
-        setState('ok');
-      },
-      (e) => {
-        if (e instanceof ApiError && (e.code === 'not_yet_available' || e.status === 501 || e.status === 404)) setState('later');
-        else {
-          setErr(errorMessage(e));
-          setState('error');
-        }
-      },
+  const head = (
+    <div class="page-head">
+      <h1>Coding agents</h1>
+      <p>
+        Let AI coding tools such as Claude Code, Codex or Cursor use this database while they build your app: see whether it is healthy, look at the tables and ask
+        read-only questions. The tool talks to CoyoteDB on one of your computers; no key or password goes into your project.
+      </p>
+    </div>
+  );
+  if (!version) return <>{head}<div class="skeleton" style={{ height: '200px' }} aria-label="Loading" /></>;
+  if (!hasFeature(version, 'agents')) {
+    return (
+      <>
+        {head}
+        <Later what="Coding agents">
+          <p class="ink2" style={{ margin: 0 }}>
+            This version of CoyoteDB does not include it. Until then, give your agent the connection details from <A href="/connect">Connect your app</A>.
+          </p>
+        </Later>
+      </>
     );
-  };
-  // Load again once the version (with its feature list) has arrived.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => void load(), [version]);
+  }
+  return version.container ? <InDocker head={head} /> : <OnComputer head={head} />;
+}
+
+function OnComputer({ head }: { head: ComponentChildren }) {
   return (
     <>
-      <div class="page-head">
-        <h1>Coding agents</h1>
-        <p>Let AI coding agents such as Claude Code, Cursor or Codex look at your database directly, through MCP, with a key you can take back at any time.</p>
-      </div>
-      {state === 'loading' && <div class="skeleton" style={{ height: '200px' }} aria-label="Loading" />}
-      {state === 'error' && <Notice kind="bad" title="Could not load agent access"><p>{err}</p></Notice>}
-      {state === 'later' && (
-        <>
-          <Later what="Coding agents">
-            <h2 class="section-title">A direct line for your coding agent</h2>
-            <ul class="consequences" style={{ marginTop: '12px' }}>
-              <li>An MCP server built into CoyoteDB: your agent can list tables, read the schema and run queries.</li>
-              <li>A key per agent, read-only by default, that you can revoke here.</li>
-              <li>Copy-paste setup for Claude Code, Cursor and other MCP clients.</li>
-            </ul>
-            <p class="muted small" style={{ margin: 0 }}>This page will let you create keys once your version of CoyoteDB includes it.</p>
-          </Later>
-          <section class="panel" style={{ marginTop: '20px' }}>
-            <h2 class="section-title">Until then</h2>
-            <p class="ink2" style={{ margin: 0 }}>
-              Give your agent the connection details from <A href="/connect">Connect your app</A>: there is a ready-made block for agent instructions.
-            </p>
-          </section>
-        </>
-      )}
-      {state === 'ok' && data && <AgentsLive data={data} reload={load} />}
+      {head}
+      <Step n={1} title="Run one command in your project folder">
+        <p class="ink2">On a computer that runs CoyoteDB for this database, open a terminal in the folder of your app’s code and run:</p>
+        <Cmd code="coyote agent-setup" />
+        <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
+          It writes the settings for the coding tools it finds in that folder, and asks whether they may make changes. Then restart the coding tool there. Run{' '}
+          <code>coyote agent-setup --dry-run</code> first to see exactly what it would write.
+        </p>
+      </Step>
+
+      <Step n={2} title="Read only, unless you say yes">
+        <p class="ink2">
+          Out of the box a coding tool can only look: status, tables, read-only questions and the connection string. To let it create databases and users and change
+          tables, answer yes when it asks, or run:
+        </p>
+        <Cmd code="coyote agent-setup --allow-writes" />
+        <p class="ink2" style={{ marginTop: '12px' }}>Deleting data always needs your yes, even then. To make it read only again:</p>
+        <Cmd code="coyote agent-setup --read-only" />
+      </Step>
+
+      <Step n={3} title="Which tools">
+        <Tools />
+        <p class="muted small" style={{ marginBottom: 0 }}>
+          Only CoyoteDB’s own entry in each file is written; the rest stays as it is. No password or connection string goes into them.
+        </p>
+      </Step>
+
+      <Step n={4} title="Undo">
+        <p class="ink2">In the same folder, this takes CoyoteDB’s entries out of those files again. Restart the coding tools afterwards.</p>
+        <Cmd code="coyote agent-setup --remove" />
+      </Step>
     </>
   );
 }
 
-function AgentsLive({ data, reload }: { data: AgentsT; reload: () => Promise<void> }) {
-  const now = useNow(60000);
-  const [name, setName] = useState('');
-  const [access, setAccess] = useState<AgentKey['access']>('read_only');
-  const [busy, setBusy] = useState(false);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [revoke, setRevoke] = useState<AgentKey | null>(null);
-  const cfg = secret
-    ? `claude mcp add --transport http coyotedb ${data.mcp.url} --header "Authorization: Bearer ${secret}"`
-    : '';
+// In Docker (D68) the program runs in the container, so `agent-setup` cannot
+// write into the project folder on the host (it says so and writes nothing):
+// the coding tool starts the server inside the container instead. Checked
+// end to end by test/docker TestDockerMCP.
+const DOCKER_ARGS = DOCKER_EXEC.split(' ').slice(1);
+const CURSOR_JSON = `{
+  "mcpServers": {
+    "coyotedb": { "command": "docker", "args": ${JSON.stringify(DOCKER_ARGS).replaceAll(',', ', ')} }
+  }
+}`;
+const DOCKER_CA = 'docker cp coyote:/data/coyote/ca.crt ./coyote-ca.crt';
+
+function InDocker({ head }: { head: ComponentChildren }) {
   return (
     <>
-      <section class="panel" aria-labelledby="new-h">
-        <h2 id="new-h" class="section-title">Give an agent access</h2>
-        <form
-          class="row"
-          style={{ alignItems: 'flex-end', gap: '16px' }}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!name.trim()) return;
-            setBusy(true);
-            try {
-              const r = await api.createAgentKey(name.trim(), access);
-              setSecret(r.secret);
-              setName('');
-              await reload();
-            } catch (e2) {
-              toast(errorMessage(e2), 'bad');
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <label class="field" style={{ flex: '1 1 240px' }}>
-            <span class="small">Name it</span>
-            <input class="input" value={name} placeholder="Claude Code on my laptop" onInput={(e) => setName(e.currentTarget.value)} />
-          </label>
-          <label class="field">
-            <span class="small">Access</span>
-            <select class="input" value={access} onChange={(e) => setAccess(e.currentTarget.value as AgentKey['access'])}>
-              <option value="read_only">Read only</option>
-              <option value="read_write">Read and write</option>
-            </select>
-          </label>
-          <button type="submit" class="btn" disabled={busy || !name.trim()}>
-            <Busy busy={busy}>Create key</Busy>
-          </button>
-        </form>
-        {secret && (
-          <div style={{ marginTop: '16px' }} class="stack">
-            <Notice kind="warn" title="Copy it now">
-              <p>The key is shown this once. Anyone with it can use the database with the access you chose.</p>
-            </Notice>
-            <CodeBlock title="Claude Code" code={cfg} what="agent setup command">
-              <span class="prompt">$ </span>
-              {cfg}
-            </CodeBlock>
-          </div>
-        )}
-      </section>
-      <section class="section panel" aria-labelledby="keys-h">
-        <h2 id="keys-h" class="section-title">Keys</h2>
-        {data.keys.length === 0 ? (
-          <p class="ink2" style={{ margin: 0 }}>No agent has access yet.</p>
-        ) : (
-          <ul class="timeline">
-            {data.keys.map((k) => (
-              <li key={k.id}>
-                <span class="t-icon info" />
-                <div>
-                  <strong>{k.name}</strong>
-                  <div class="muted small">
-                    {k.access === 'read_only' ? 'Read only' : 'Read and write'} · last used {ago(k.last_used_at ?? null, now)}
-                  </div>
-                </div>
-                <button type="button" class="btn small danger-ghost" onClick={() => setRevoke(k)}>Revoke</button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <ConfirmDialog
-        open={!!revoke}
-        danger
-        title={`Revoke “${revoke?.name ?? ''}”?`}
-        confirmLabel="Revoke"
-        busy={busy}
-        onClose={() => setRevoke(null)}
-        onConfirm={async () => {
-          if (!revoke) return;
-          setBusy(true);
-          try {
-            await api.revokeAgentKey(revoke.id);
-            toast('Key revoked. That agent can no longer connect.');
-            setRevoke(null);
-            await reload();
-          } catch (e) {
-            toast(errorMessage(e), 'bad');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <p>The agent using this key is disconnected straight away.</p>
-      </ConfirmDialog>
+      {head}
+      <Notice kind="info" title="CoyoteDB runs in Docker here">
+        <p>
+          The coding tool starts the server inside the container (named <code>coyote</code>; <code>docker ps</code> shows yours), so you add it to the tool yourself
+          instead of running <code>coyote agent-setup</code>. Do this on a computer whose container runs CoyoteDB for this database.
+        </p>
+      </Notice>
+      <Step n={1} title="Add it to your coding tool">
+        <p class="ink2">For Claude Code, in the folder of your app’s code:</p>
+        <Cmd code={`claude mcp add coyotedb -- ${DOCKER_EXEC}`} />
+        <p class="ink2" style={{ marginTop: '12px' }}>For Codex:</p>
+        <Cmd code={`codex mcp add coyotedb -- ${DOCKER_EXEC}`} title="Terminal" />
+        <p class="ink2" style={{ marginTop: '12px' }}>
+          For Cursor, add this to <code>.cursor/mcp.json</code> in the folder of your app’s code (keep any other servers in it):
+        </p>
+        <CodeBlock title=".cursor/mcp.json" code={CURSOR_JSON} what="settings" />
+        <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
+          For other tools, add an MCP server named <code>coyotedb</code> that starts the command <code>docker</code> with the arguments{' '}
+          <code>{DOCKER_ARGS.join(' ')}</code>. Then restart the tool.
+        </p>
+      </Step>
+      <Step n={2} title="Read only, unless you say yes">
+        <p class="ink2">
+          Out of the box a coding tool can only look: status, tables, read-only questions and the connection string. To let it create databases and users and change
+          tables, add <code>--allow-writes</code> at the end of the command (<code>{DOCKER_EXEC} --allow-writes</code>). For Claude Code, take the old entry out first:
+        </p>
+        <Cmd code="claude mcp remove coyotedb" />
+        <div style={{ marginTop: '8px' }}>
+          <Cmd code={`claude mcp add coyotedb -- ${DOCKER_EXEC} --allow-writes`} />
+        </div>
+        <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
+          Deleting data always needs your yes, even then. New database users can only be made through the main computer’s container.
+        </p>
+      </Step>
+      <Step n={3} title="Your app needs the certificate">
+        <p class="ink2">
+          Your app runs outside the container, so it needs its own copy of this database’s certificate (it is not a secret). The coding tool gets it with the
+          connection string and can save it in your project. To copy it yourself:
+        </p>
+        <Cmd code={DOCKER_CA} />
+        <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
+          Then set <code>sslrootcert</code> in the connection string to that file.
+        </p>
+      </Step>
+      <Step n={4} title="Undo">
+        <p class="ink2">For Claude Code:</p>
+        <Cmd code="claude mcp remove coyotedb" />
+        <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
+          For Codex, Cursor and other tools, delete the <code>coyotedb</code> server from their MCP settings.
+        </p>
+      </Step>
     </>
+  );
+}
+
+function Tools() {
+  return (
+    <ul class="timeline" aria-label="Tools coyote agent-setup sets up">
+      {TOOLS.map((t) => (
+        <li key={t.name}>
+          <span class="t-icon info" aria-hidden="true" />
+          <div>
+            <strong>{t.name}</strong>
+            <div class="muted small">
+              <code>{t.file}</code>
+              {t.note && ` · ${t.note}`}
+            </div>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }

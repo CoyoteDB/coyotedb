@@ -31,7 +31,7 @@ const (
 func serviceUsage(w io.Writer) {
 	fmt.Fprintf(w, `Usage: %[1]s service <command>
 
-  install [--data-dir DIR] [--no-start]  run this node in the background, also after a reboot
+  install [--data-dir DIR] [--no-start]  run CoyoteDB in the background, also after a restart
   uninstall [--purge]                    remove the background service (the data stays unless --purge)
   start | stop                           start or stop the background service
   status [--json]                        exit code 0 running, 3 installed but stopped, 4 not installed
@@ -52,9 +52,9 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	switch sub {
 	case "install":
-		dataDir := fs.String("data-dir", "", "the node's data folder (default: "+m.DefaultDataDir()+")")
-		noStart := fs.Bool("no-start", false, "install only; start at the next boot or with `service start`")
-		if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+		dataDir := fs.String("data-dir", "", "the data folder (default: "+m.DefaultDataDir()+")")
+		noStart := fs.Bool("no-start", false, "install only; it starts at the next restart, or with: coyote service start")
+		if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 			return 2
 		}
 		dir := *dataDir
@@ -71,11 +71,11 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return svcFailCmd(stderr, err, "install", args)
 		}
-		fmt.Fprintf(stdout, "\nNext: `%s up` to start a new cluster here, `%s join` to join one (it asks for the invite code), or `%s setup` to do either in your browser. The background service does the work.\n", brand.Command, brand.Command, brand.Command)
+		fmt.Fprintf(stdout, "\nNext: `%s setup` to start a new database here or join one, in your browser (or `%s up`, or `%s join` with an invite code). The background service does the work.\n", brand.Command, brand.Command, brand.Command)
 		return 0
 	case "uninstall":
 		purge := fs.Bool("purge", false, "also delete the data folder (the database!) and the service user")
-		if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+		if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 			return 2
 		}
 		rep, err := m.Uninstall(ctx, svc.UninstallOptions{Purge: *purge})
@@ -85,7 +85,7 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "start", "stop":
-		if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+		if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 			return 2
 		}
 		op := m.Start
@@ -99,7 +99,10 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "status":
 		asJSON := fs.Bool("json", false, "print as JSON")
-		if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+		// Accepted like on every other command (audit B8); there is one
+		// background service per computer, and it names its own folder.
+		dataDir := fs.String("data-dir", "", "the data folder (the service names its own)")
+		if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 			return 2
 		}
 		st, err := m.Status(ctx)
@@ -120,16 +123,19 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 		}
 		switch code {
 		case exitRunning:
-			fmt.Fprintf(stdout, "Running (pid %d). Data folder: %s\n", st.PID, st.DataDir)
+			fmt.Fprintf(stdout, "The background service is running (pid %d). Data folder: %s\n", st.PID, st.DataDir)
+			if *dataDir != "" && st.DataDir != "" && !samePathCLI(*dataDir, st.DataDir) {
+				fmt.Fprintf(stdout, "Note: it uses %s, not %s. There is one background service per computer.\n", st.DataDir, *dataDir)
+			}
 		case exitNotRunning:
-			fmt.Fprintf(stdout, "Installed but not running (%s). Start it with `%s service start`.\n", st.State, brand.Command)
+			fmt.Fprintf(stdout, "The background service is installed but not running (%s). Start it: %s service start\n", st.State, brand.Command)
 		default:
-			fmt.Fprintf(stdout, "Not installed. Install it with `%s service install`.\n", brand.Command)
+			fmt.Fprintf(stdout, "The background service is not installed. To keep CoyoteDB running after you close the window and after a restart: %s service install%s\n", brand.Command, dataDirHint(*dataDir))
 		}
 		return code
 	case "run":
-		dataDir := fs.String("data-dir", "", "the node's data folder")
-		if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 || *dataDir == "" {
+		dataDir := fs.String("data-dir", "", "the data folder")
+		if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) || *dataDir == "" {
 			return 2
 		}
 		return serviceRun(*dataDir, stdout, stderr)
@@ -139,6 +145,12 @@ func cmdService(args []string, stdout, stderr io.Writer) int {
 	}
 	serviceUsage(stderr)
 	return 2
+}
+
+func samePathCLI(a, b string) bool {
+	x, err1 := filepath.Abs(a)
+	y, err2 := filepath.Abs(b)
+	return err1 == nil && err2 == nil && filepath.Clean(x) == filepath.Clean(y)
 }
 
 func printReport(w io.Writer, rep svc.Report) {
@@ -259,7 +271,7 @@ func handOver(st svc.Status, req agent.ServiceRequest, stdout, stderr io.Writer)
 	}
 	member := isClusterNode(node)
 	if _, err := os.Stat(filepath.Join(node.StateDir, "cluster")); errors.Is(err, fs.ErrPermission) {
-		fmt.Fprintf(stderr, "The background service runs this node, and its data folder %s needs administrator rights to open. Run the command again with sudo (Windows: an administrator PowerShell).\n", node.StateDir)
+		fmt.Fprintf(stderr, "The background service runs CoyoteDB here, and its data folder %s needs administrator rights to open. Run the command again with sudo (Windows: an administrator PowerShell).\n", node.StateDir)
 		return 1
 	}
 	m := svc.New(nil)
@@ -267,12 +279,12 @@ func handOver(st svc.Status, req agent.ServiceRequest, stdout, stderr io.Writer)
 	defer cancel()
 	switch {
 	case member && req.Mode != "up":
-		fmt.Fprintf(stderr, "This machine is already in a cluster; the background service runs it. See `%s status`.\n", brand.Command)
+		fmt.Fprintf(stderr, "This computer is already set up; the background service runs it. See `%s status`.\n", brand.Command)
 		return 1
 	case !member:
 		if err := writeServiceRequest(node.StateDir, req); err != nil {
 			if errors.Is(err, fs.ErrPermission) {
-				fmt.Fprintf(stderr, "The background service runs this node; handing it the request needs administrator rights. Run the command again with sudo (Windows: an administrator PowerShell).\n")
+				fmt.Fprintf(stderr, "The background service runs CoyoteDB here; handing it the request needs administrator rights. Run the command again with sudo (Windows: an administrator PowerShell).\n")
 				return 1
 			}
 			fmt.Fprintf(stderr, "Error: %v\n", err)
@@ -284,7 +296,7 @@ func handOver(st svc.Status, req agent.ServiceRequest, stdout, stderr io.Writer)
 			return svcFail(stderr, err)
 		}
 	}
-	fmt.Fprintf(stdout, "The background service runs this node (data folder %s).\n", node.StateDir)
+	fmt.Fprintf(stdout, "The background service runs CoyoteDB here (data folder %s).\n", node.StateDir)
 	if member {
 		fmt.Fprintf(stdout, "It is running. See `%s status`.\n", brand.Command)
 		return 0
@@ -304,7 +316,7 @@ func handOver(st svc.Status, req agent.ServiceRequest, stdout, stderr io.Writer)
 				err := c.Do(cctx, "GET", "/status", nil, &s)
 				ccancel()
 				if err == nil {
-					fmt.Fprintf(stdout, "Done: this machine is in the cluster. Follow it with `%s status`.\n", brand.Command)
+					fmt.Fprintf(stdout, "Done: this computer is in the database. Follow it with `%s status`.\n", brand.Command)
 					return 0
 				}
 			}

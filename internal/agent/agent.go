@@ -128,11 +128,14 @@ const (
 
 // Agent is one running node.
 type Agent struct {
-	cfg  Config
-	node pg.Node
-	log  *slog.Logger
-	out  *printer
-	st   *stateStore
+	cfg Config
+	// inService: started by the background service, also for the agent
+	// an attempt makes (its cfg.Service is off); only the ready lines use it.
+	inService bool
+	node      pg.Node
+	log       *slog.Logger
+	out       *printer
+	st        *stateStore
 
 	role      cluster.Role
 	lifecycle lifecycle
@@ -227,6 +230,9 @@ type Agent struct {
 	// the local secrets file / last applied to the role (reconcile
 	// goroutine only).
 	appSynced, appApplied string
+	// readerErr: the last failure to set up the coding agents' read-only
+	// role, logged once (reconcile goroutine only).
+	readerErr string
 	// Postgres crash restarts (backoff).
 	crashes   int
 	lastCrash time.Time
@@ -314,7 +320,9 @@ func (a *Agent) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("another %s is already running for %s", brand.Command, a.node.StateDir)
+		return &ExitError{Code: 1, Msg: fmt.Sprintf("Another %s still holds the data folder %s after a minute, so this one did not start. "+
+			"If it is still stopping, wait and run the same command again; see what runs there with `%s status --data-dir %s`.",
+			brand.Command, a.node.StateDir, brand.Command, quoteArg(a.node.StateDir)), Cause: err}
 	}
 	a.lock = lock
 	defer lock.Unlock()
@@ -366,6 +374,9 @@ func (a *Agent) runMember(ctx context.Context) error {
 	if a.role == cluster.RoleData {
 		if err := pg.CheckProgramPath(a.cacheDir()); err != nil {
 			return &ExitError{Code: 2, Msg: "--pg-cache: " + err.Error() + "."}
+		}
+		if err := a.rememberCache(); err != nil {
+			return err
 		}
 		a.setup.step(stepDownload, stepActive, "")
 		build, err := selectedBuild()
@@ -554,7 +565,7 @@ func (a *Agent) plan() error {
 		case has:
 			a.lifecycle, a.role = lcStart, id.Role
 		case pending:
-			return &ExitError{Code: 1, Msg: "This machine started joining a cluster but did not finish. Run `" +
+			return &ExitError{Code: 1, Msg: "This computer started joining a database but did not finish. Run `" +
 				brand.Command + " join` (or `" + brand.Command + " witness`) again with the same invite code to finish it."}
 		default:
 			a.lifecycle, a.role = lcBootstrap, cluster.RoleData
@@ -570,7 +581,7 @@ func (a *Agent) plan() error {
 		if a.cfg.Invite == "" && has {
 			// Already joined, started again without a code (D62): resume.
 			if id.Role != want {
-				return &ExitError{Code: 1, Msg: fmt.Sprintf("This machine already joined this cluster as a %s node; run `%s up` to start it.", id.Role, brand.Command)}
+				return &ExitError{Code: 1, Msg: fmt.Sprintf("This computer already joined this database (as a %s computer); run `%s up` to start it.", id.Role, brand.Command)}
 			}
 			a.lifecycle, a.role = lcStart, id.Role
 			break
@@ -581,15 +592,15 @@ func (a *Agent) plan() error {
 		}
 		switch {
 		case has && id.ClusterID != inv.ClusterID:
-			return &ExitError{Code: 1, Msg: "This data folder already belongs to another cluster. To join a different one, use a new --data-dir."}
+			return &ExitError{Code: 1, Msg: "This data folder already belongs to another database. To join a different one, use a new, empty --data-dir."}
 		case has && id.Role != want:
-			return &ExitError{Code: 1, Msg: fmt.Sprintf("This machine already joined this cluster as a %s node; run `%s up` to start it.", id.Role, brand.Command)}
+			return &ExitError{Code: 1, Msg: fmt.Sprintf("This computer already joined this database (as a %s computer); run `%s up` to start it.", id.Role, brand.Command)}
 		case has:
-			a.say("This machine already joined this cluster; resuming.")
+			a.say("This computer already joined this database; carrying on where it stopped.")
 			a.lifecycle, a.role = lcStart, id.Role
 		default:
 			if a.node.Initialized() {
-				return &ExitError{Code: 1, Msg: fmt.Sprintf("%s already holds a database. Joining copies the data from the cluster, so it needs an empty data folder (use --data-dir).", a.node.StateDir)}
+				return &ExitError{Code: 1, Msg: fmt.Sprintf("%s already holds a database. Joining copies the data from the other computers, so it needs an empty data folder (use --data-dir).", a.node.StateDir)}
 			}
 			if !pending {
 				if err := inv.Check(time.Now()); err != nil {
@@ -606,7 +617,7 @@ func (a *Agent) plan() error {
 	// Name: fixed once the node is in a cluster.
 	switch {
 	case has && a.cfg.Name != "" && a.cfg.Name != id.Name:
-		return &ExitError{Code: 2, Msg: fmt.Sprintf("this node is called %q; it cannot be renamed to %q", id.Name, a.cfg.Name)}
+		return &ExitError{Code: 2, Msg: fmt.Sprintf("this computer is called %q in the database; it cannot be renamed to %q (leave out --name)", id.Name, a.cfg.Name)}
 	case has:
 		a.name = id.Name
 	case a.cfg.Name != "":
@@ -719,22 +730,45 @@ func (a *Agent) checkBootstrapData() error {
 	case m != nil:
 		return &ExitError{Code: 1, Msg: pg.MarkerError{M: *m}.Error()}
 	case a.node.Initialized() && a.node.IsStandbyDir():
-		return &ExitError{Code: 1, Msg: "This data folder holds a copy made with the manual dev tools, not a cluster node; it cannot start a new cluster."}
+		return &ExitError{Code: 1, Msg: "This data folder holds a copy made with the manual dev tools; it cannot start a new database. Use a new, empty --data-dir."}
 	case !a.node.Initialized() && secErr == nil:
-		return &ExitError{Code: 1, Msg: "This node's database folder is missing but the node was part of a cluster; a new, empty database will not be created in its place."}
+		return &ExitError{Code: 1, Msg: "This computer's database folder is missing, but it was part of a database; a new, empty database will not be made in its place. Take it out (`coyote remove NAME` on another computer) and join it again with an empty folder."}
 	}
 	return nil
 }
 
+// cacheDir is where the PostgreSQL program files are: --pg-cache, else
+// $COYOTE_PG_CACHE, else the folder a --pg-cache gave at an earlier start,
+// else <data-dir>/cache.
 func (a *Agent) cacheDir() string {
 	c := a.cfg.Cache
 	if c == "" {
 		c = os.Getenv(brand.EnvPrefix + "PG_CACHE")
 	}
+	if c == "" && a.st != nil {
+		c = a.st.get().PGCache
+	}
 	if c == "" {
 		c = filepath.Join(a.node.StateDir, "cache")
 	}
 	return c
+}
+
+// rememberCache saves a --pg-cache that passed the program-path check, so
+// a later start without it uses the same folder (audit B10). Only the
+// path is saved.
+func (a *Agent) rememberCache() error {
+	if a.cfg.Cache == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(a.cfg.Cache)
+	if err != nil {
+		return nil // used as given this time; not remembered
+	}
+	if a.st.get().PGCache == abs {
+		return nil
+	}
+	return a.st.update(func(f *agentFile) { f.PGCache = abs })
 }
 
 func (a *Agent) downloadProgress() func(done, total int64) {
@@ -796,7 +830,7 @@ func (a *Agent) openCluster(ctx context.Context, plat cluster.Platform) error {
 			return err
 		}
 		a.setup.step(stepPrepare, stepActive, "")
-		a.say("Creating a new cluster in %s …", a.node.StateDir)
+		a.say("Setting up a new database: this is its first computer.")
 		if platformOS() != "linux" {
 			a.say("%s", linuxRecommended)
 		}
@@ -809,7 +843,7 @@ func (a *Agent) openCluster(ctx context.Context, plat cluster.Platform) error {
 			return err
 		}
 		a.setup.step(stepContact, stepActive, "")
-		a.say("Joining the cluster as %q …", a.name)
+		a.say("Joining the database as %q …", a.name)
 		if a.role == cluster.RoleData && platformOS() != "linux" {
 			a.say("%s", linuxRecommended)
 		}
@@ -822,7 +856,7 @@ func (a *Agent) openCluster(ctx context.Context, plat cluster.Platform) error {
 			return &ExitError{Code: 1, Msg: friendlyJoinError(err), Cause: err}
 		}
 		if a.role == cluster.RoleWitness {
-			a.say("Joined as a witness: this node votes but keeps no data.")
+			a.say("Joined as a witness: it holds no data; it only helps the others agree.")
 		} else {
 			a.say("Joined.")
 		}
@@ -877,7 +911,7 @@ func (a *Agent) lockPG(ctx context.Context) (func(), error) {
 	case a.pgSem <- struct{}{}:
 		return func() { <-a.pgSem }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("this node is busy (copying, rewinding or starting its database); try again shortly: %w", ctx.Err())
+		return nil, fmt.Errorf("this computer is busy (copying, rewinding or starting its database); try again shortly: %w", ctx.Err())
 	}
 }
 

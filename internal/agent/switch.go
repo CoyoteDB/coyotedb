@@ -58,7 +58,7 @@ func (a *Agent) runSwitch(ctx context.Context, to string, planned bool) (*Switch
 
 // errMainMoved: a conditional switch (from, epoch) found another main node
 // or term: nothing was done.
-var errMainMoved = errors.New("the main node or term changed before the switch; nothing was done")
+var errMainMoved = errors.New("the main computer changed before the switch; nothing was done")
 
 // runSwitchFrom is runSwitch; with from set, it goes ahead only while from
 // is the main node at fromEpoch (checked on the leader's linearizable read, so
@@ -99,22 +99,22 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 	target, ok := findMember(st, to)
 	switch {
 	case !ok:
-		return nil, fmt.Errorf("no node called %q in this cluster", to)
+		return nil, fmt.Errorf("there is no computer called %q in this database (%s status lists them)", to, brand.Command)
 	case target.Role != cluster.RoleData:
-		return nil, fmt.Errorf("%s is a witness; it has no database to become the main node", target.Name)
+		return nil, fmt.Errorf("cannot switch to %s: it is a witness and holds no data, so it cannot be the main computer", target.Name)
 	case target.Status != cluster.StatusActive:
-		return nil, fmt.Errorf("%s needs a fresh copy before it can become the main node", target.Name)
+		return nil, fmt.Errorf("cannot switch to %s yet: it needs a fresh copy of the data first (this starts by itself)", target.Name)
 	}
 	oldName := a.primaryName(st)
 	if target.ID == st.PrimaryID {
-		return &SwitchResult{From: oldName, To: target.Name, Epoch: st.Epoch, Message: target.Name + " is already the main node."}, nil
+		return &SwitchResult{From: oldName, To: target.Name, Epoch: st.Epoch, Message: target.Name + " is already the main computer."}, nil
 	}
 	if planned {
 		switch {
 		case !st.StandbyEligible:
-			return nil, fmt.Errorf("the cluster is running on one copy (%s holds writes no other node may have), so no other node can become the main node safely; wait until the copies have caught up", oldName)
+			return nil, fmt.Errorf("the database is running on one copy (%s holds writes no other computer may have), so no other computer can become the main one safely; wait until the copies have caught up", oldName)
 		case !slices.Contains(st.Sync.Members, target.ID):
-			return nil, fmt.Errorf("%s is not a full copy yet (not in the sync set), so it may be missing acknowledged writes; wait until it has caught up", target.Name)
+			return nil, fmt.Errorf("cannot switch to %s yet: it is not a full copy (it may be missing saved writes); wait until it has caught up", target.Name)
 		case st.LastServed != st.PrimaryID:
 			return nil, errNotServed(oldName)
 		}
@@ -137,10 +137,10 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 
 	var tr NodeReport
 	if err := a.call(ctx, target.ID, "status", nil, &tr); err != nil {
-		return nil, fmt.Errorf("%s is not reachable: %w", target.Name, err)
+		return nil, fmt.Errorf("cannot switch to %s: it does not answer (%w)", target.Name, err)
 	}
 	if tr.PG == nil || !tr.PG.Running || tr.PG.Role != "standby" || tr.Marker != "" {
-		return nil, fmt.Errorf("%s is not running as a healthy copy right now (%s)", target.Name, tr.State)
+		return nil, fmt.Errorf("cannot switch to %s: it is not running as a healthy copy right now (%s)", target.Name, tr.State)
 	}
 	// D70: the records are what every copy compares; the target's must
 	// name the PostgreSQL it runs now (it moves seconds after a start).
@@ -179,7 +179,7 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 				a.log.Warn("switch: resume stream", "node", id, "err", err)
 			}
 		}
-		msg := fmt.Sprintf("switch cancelled, nothing changed: %s is still the main node. Reason: %v", oldName, why)
+		msg := fmt.Sprintf("switch cancelled, nothing changed: %s is still the main computer. Reason: %v", oldName, why)
 		if len(notResumed) > 0 {
 			msg += fmt.Sprintf(". These copies are still disconnected and reconnect after the next switch: %s", strings.Join(notResumed, ", "))
 		}
@@ -247,7 +247,7 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 			}
 		}
 		if need := controller.CutsNeeded(st, cands); got < need {
-			return abort(fmt.Errorf("only %d of the %d copies in the sync set could be disconnected; %d are needed so the old main node cannot confirm more writes (safety rule 2)", got, len(cands), need))
+			return abort(fmt.Errorf("only %d of the %d copies in the sync set could be disconnected; %d are needed so the old main computer cannot confirm more writes (safety rule 2)", got, len(cands), need))
 		}
 	} else if len(st.Sync.Members) > 0 {
 		var n, got int
@@ -261,7 +261,7 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 			}
 		}
 		if need := n; got < need { // rule 2 counted with k = 1 (D42)
-			return abort(fmt.Errorf("only %d of the %d copies in the sync set could be disconnected; %d are needed so the old main node cannot confirm more writes (safety rule 2)", got, n, need))
+			return abort(fmt.Errorf("only %d of the %d copies in the sync set could be disconnected; %d are needed so the old main computer cannot confirm more writes (safety rule 2)", got, n, need))
 		}
 	}
 	if err := fault(ctx, a, "switch-after-cut"); err != nil {
@@ -279,7 +279,7 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 	// 5. Compare-and-set, within half the cut hold of the first cut.
 	left := switchCutHold/2 - time.Since(cutStart)
 	if left <= 0 {
-		return abort(fmt.Errorf("the switch took too long (%s) between disconnecting the copies and recording the new main node", time.Since(cutStart).Round(time.Second)))
+		return abort(fmt.Errorf("the switch took too long (%s) between disconnecting the copies and recording the new main computer", time.Since(cutStart).Round(time.Second)))
 	}
 	var cas cluster.Command = &cluster.SetPrimary{ExpectedEpoch: epoch, NodeID: target.ID, LeaseDuration: st.Settings.LeaseDuration}
 	if planned {
@@ -315,7 +315,7 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 			break
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			return nil, fmt.Errorf("the cluster now names %s as the main node (term %d), but it has not finished becoming the main node yet; "+
+			return nil, fmt.Errorf("the database now names %s as the main computer (term %d), but it has not finished taking over yet; "+
 				"it keeps trying by itself. Check with `%s status`", target.Name, newEpoch, brand.Command)
 		}
 		select {
@@ -323,14 +323,14 @@ func (a *Agent) runSwitchFrom(ctx context.Context, to string, planned bool, from
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	msg := fmt.Sprintf("%s is now the main node (term %d).", target.Name, newEpoch)
+	msg := fmt.Sprintf("%s is now the main computer.", target.Name)
 	if old, ok := st.Members[st.PrimaryID]; ok && st.NewerPG(target.Platform, old.Platform) {
 		// D70: the old main node runs an older PostgreSQL minor; it may
 		// not copy the new main node until it is updated.
 		ov, _ := st.PGVersionOf(old.Platform)
-		msg += fmt.Sprintf(" %s runs an older PostgreSQL (%s): it waits, its database stopped, until it is updated, then rejoins as a copy by itself.", oldName, ov.Short())
+		msg += fmt.Sprintf(" %s runs an older PostgreSQL (%s): it waits, its database stopped, until it is updated, then comes back as a copy by itself.", oldName, ov.Short())
 	} else if st.PrimaryID != "" {
-		msg += fmt.Sprintf(" %s will rejoin as a copy by itself.", oldName)
+		msg += fmt.Sprintf(" %s becomes a copy by itself.", oldName)
 	}
 	a.log.Info("switch: done", "primary", target.Name, "epoch", newEpoch)
 	return &SwitchResult{From: oldName, To: target.Name, Epoch: newEpoch, Message: msg}, nil
@@ -347,7 +347,7 @@ func (a *Agent) forwardSwitch(ctx context.Context, to string, planned bool, from
 		case a.cn.IsLeader():
 			return a.runSwitchFrom(ctx, to, planned, from, epoch)
 		case leader == "":
-			err = errors.New("the cluster has no leader right now (not enough nodes reachable)")
+			err = errors.New("the computers cannot agree right now (not enough of them reach each other)")
 		default:
 			var r SwitchResult
 			err = a.call(ctx, leader, "switch", switchReq{To: to, Planned: planned, From: from, Epoch: epoch}, &r)
@@ -412,7 +412,17 @@ const faultEnv = "COYOTE_TEST_FAULT"
 // a primary start return.
 const slowStartDelay = 25 * time.Second
 
+// holdEnv names a test-only hold point and its release file, as
+// "point=path": when the agent reaches the point it says so and waits
+// until the file exists, then goes on (every later pass goes straight
+// through). Lets a test set up a fault at an exact step, then let the step
+// run. Unset in normal use.
+const holdEnv = "COYOTE_TEST_HOLD"
+
 func fault(ctx context.Context, a *Agent, point string) error {
+	if err := hold(ctx, a, point); err != nil {
+		return err
+	}
 	if os.Getenv(faultEnv) != point {
 		return nil
 	}
@@ -422,8 +432,33 @@ func fault(ctx context.Context, a *Agent, point string) error {
 	return ctx.Err()
 }
 
+func hold(ctx context.Context, a *Agent, point string) error {
+	p, file, ok := strings.Cut(os.Getenv(holdEnv), "=")
+	if !ok || p != point || file == "" {
+		return nil
+	}
+	released := func() bool { _, err := os.Stat(file); return err == nil }
+	if released() {
+		return nil
+	}
+	a.log.Warn("test hold point reached; waiting for its release", "point", point, "file", file)
+	a.say("Test hold point reached: %s (waiting).", point)
+	t := time.NewTicker(5 * time.Millisecond)
+	defer t.Stop()
+	for !released() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+	a.log.Warn("test hold point released", "point", point)
+	a.say("Test hold point released: %s.", point)
+	return nil
+}
+
 func errNotServed(primary string) error {
-	return fmt.Errorf("%s became the main node only recently and has not yet confirmed that a copy holds all of its data; try again in a few seconds", primary)
+	return fmt.Errorf("not yet: %s became the main computer only recently and has not yet confirmed that a copy holds all of its data; try again in a few seconds", primary)
 }
 
 // waitServed waits until the cluster state records that the current main

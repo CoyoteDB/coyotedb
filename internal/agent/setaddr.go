@@ -85,11 +85,11 @@ func (a *Agent) apiSetAddress(w http.ResponseWriter, r *http.Request) {
 	st := a.cn.State()
 	m, ok := findMember(st, r.PathValue("node"))
 	if !ok {
-		msg := fmt.Sprintf("no node called %q in this cluster", r.PathValue("node"))
+		msg := fmt.Sprintf("there is no computer called %q in this database", r.PathValue("node"))
 		if !st.Bootstrapped() {
 			// D62: the state is not loaded yet (no leader since this
 			// agent started), which is not the same as "no such node".
-			msg = fmt.Sprintf("this node has not heard from the cluster since it started (no leader yet), so it cannot change what the cluster records. "+
+			msg = fmt.Sprintf("this computer has not heard from the others since it started (no leader yet), so it cannot change what they record. "+
 				"If the computers got new addresses, tell this one where %s is now with --local: %s node set-address --local %s HOST:PORT",
 				r.PathValue("node"), brand.Command, r.PathValue("node"))
 			control.WriteError(w, http.StatusConflict, codeNoLeader, msg)
@@ -102,9 +102,9 @@ func (a *Agent) apiSetAddress(w http.ResponseWriter, r *http.Request) {
 	reachable := slices.ContainsFunc(resp.Probes, func(p PeerAddrProbe) bool { return p.OK })
 	if !reachable && !req.Force {
 		resp.Code = refusedCode(resp.Probes)
-		resp.Message = fmt.Sprintf("None of these addresses answered as %s from this machine, so nothing was changed. If %s is down, or only other machines can reach it, run the command again with --force.", m.Name, m.Name)
+		resp.Message = fmt.Sprintf("None of these addresses answered as %s from this computer, so nothing was changed. If %s is off, or only other computers can reach it, run the command again with --force.", m.Name, m.Name)
 		if resp.Code == codeAddressNotThisNode {
-			resp.Message = fmt.Sprintf("Something answered, but it is not %s of this cluster (another computer or node has that address), so nothing was changed. Check which computer has the address now.", m.Name)
+			resp.Message = fmt.Sprintf("Something answered, but it is not %s of this database (another computer has that address), so nothing was changed. Check which computer has the address now.", m.Name)
 		}
 		control.WriteJSON(w, http.StatusOK, resp) // Recorded false: the caller says so
 		return
@@ -113,7 +113,7 @@ func (a *Agent) apiSetAddress(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	pinned := true
 	if _, err := a.cn.Apply(ctx, &cluster.UpdateMember{ID: m.ID, Addresses: addrs, Pinned: &pinned}); err != nil {
-		apiErr(w, fmt.Errorf("record the addresses (the cluster must have a leader): %w", err))
+		apiErr(w, fmt.Errorf("could not record the addresses (the computers must be able to agree; if they cannot, use --local): %w", err))
 		return
 	}
 	if m.ID == a.cn.ID() {
@@ -124,7 +124,7 @@ func (a *Agent) apiSetAddress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp.Recorded = true
-	resp.Message = fmt.Sprintf("Other nodes now reach %s at %s.", m.Name, strings.Join(addrs, ", "))
+	resp.Message = fmt.Sprintf("The other computers now reach %s at %s.", m.Name, strings.Join(addrs, ", "))
 	control.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -140,7 +140,7 @@ func (a *Agent) probeMember(ctx context.Context, id string, addrs []string) []Pe
 			rtt, err := a.cn.ProbePeer(pctx, id, ad)
 			p := PeerAddrProbe{Addr: ad, OK: err == nil}
 			if err != nil {
-				p.Error = err.Error()
+				p.Error = a.probeErrorText(ad, err)
 				// A handshake failure comes after the connection (rtt set).
 				p.Code = codeAddressNoAnswer
 				if rtt > 0 {
@@ -163,7 +163,7 @@ func (a *Agent) probeMember(ctx context.Context, id string, addrs []string) []Pe
 func (a *Agent) setLocalAddress(w http.ResponseWriter, r *http.Request, req SetAddressRequest, addrs []string) {
 	id, name, ok := a.cn.FindPeer(r.PathValue("node"))
 	if !ok {
-		control.WriteError(w, http.StatusNotFound, "unknown_member", fmt.Sprintf("this node knows no other node called %q", r.PathValue("node")))
+		control.WriteError(w, http.StatusNotFound, "unknown_member", fmt.Sprintf("this computer knows no other computer called %q", r.PathValue("node")))
 		return
 	}
 	if name == "" {
@@ -172,9 +172,9 @@ func (a *Agent) setLocalAddress(w http.ResponseWriter, r *http.Request, req SetA
 	resp := SetAddressResponse{Node: name, Probes: a.probeMember(r.Context(), id, addrs)}
 	if !slices.ContainsFunc(resp.Probes, func(p PeerAddrProbe) bool { return p.OK }) && !req.Force {
 		resp.Code = refusedCode(resp.Probes)
-		resp.Message = fmt.Sprintf("None of these addresses answered as %s from this machine, so nothing was changed. Check that %s is running and the address is right; --force keeps it anyway.", name, name)
+		resp.Message = fmt.Sprintf("None of these addresses answered as %s from this computer, so nothing was changed. Check that %s is running and the address is right; --force keeps it anyway.", name, name)
 		if resp.Code == codeAddressNotThisNode {
-			resp.Message = fmt.Sprintf("Something answered, but it is not %s of this cluster (another computer or node has that address), so nothing was changed.", name)
+			resp.Message = fmt.Sprintf("Something answered, but it is not %s of this database (another computer has that address), so nothing was changed.", name)
 		}
 		control.WriteJSON(w, http.StatusOK, resp)
 		return
@@ -184,7 +184,34 @@ func (a *Agent) setLocalAddress(w http.ResponseWriter, r *http.Request, req SetA
 		return
 	}
 	resp.Recorded = true
-	resp.Message = fmt.Sprintf("This machine now reaches %s at %s. Once enough nodes reach each other to choose a leader, each node records its own new address for the whole cluster.",
+	resp.Message = fmt.Sprintf("This computer now reaches %s at %s. Once enough computers reach each other to choose a leader, each one records its own new address for all of them.",
 		name, strings.Join(addrs, ", "))
 	control.WriteJSON(w, http.StatusOK, resp)
+}
+
+// probeErrorText is a failed probe in plain words, with names instead of
+// internal ids (audit B9): "127.0.0.1:27581 is node-b, not node-c".
+func (a *Agent) probeErrorText(addr string, err error) string {
+	msg := err.Error()
+	if i := strings.Index(msg, "reached node "); i >= 0 {
+		var got, want string
+		if _, serr := fmt.Sscanf(msg[i:], "reached node %q, expected %q", &got, &want); serr == nil {
+			return fmt.Sprintf("%s is %s, not %s", addr, a.peerName(got), a.peerName(want))
+		}
+	}
+	return msg
+}
+
+// peerName is a member's name, or a peer's from the saved address book,
+// else "another computer" (never an internal id).
+func (a *Agent) peerName(id string) string {
+	if m, ok := a.cn.State().Members[id]; ok {
+		return m.Name
+	}
+	for _, p := range a.cn.PeerBook() {
+		if p.ID == id && p.Name != "" {
+			return p.Name
+		}
+	}
+	return "another computer"
 }

@@ -173,7 +173,7 @@ func TestAddressGoneToldAndFixed(t *testing.T) {
 		t.Fatal("node-c's address changed in the record by itself")
 	}
 	text := a.mustCLI("status")
-	if !strings.Contains(text, "node-c's address changed: it was "+addrOf(rc)+", it is now "+c.direct()) || !strings.Contains(text, "[address_gone]") || !strings.Contains(text, "Fix: "+fix) {
+	if !strings.Contains(text, "node-c's address changed: it was "+addrOf(rc)+", it is now "+c.direct()) || !strings.Contains(text, "[address_gone]") || !strings.Contains(text, "Next: "+fix) {
 		t.Fatalf("status text does not tell:\n%s", text)
 	}
 	if d := a.mustCLI("status", "--details"); !strings.Contains(d, "Evidence:") || !strings.Contains(d, addrOf(rc)) {
@@ -338,7 +338,7 @@ func TestAllAddressesChangedWhileOff(t *testing.T) {
 	}
 	// `join` with no code on a folder that already joined: starts it.
 	c.launch("join", "")
-	c.waitOut("already joined the cluster; starting it", 30*time.Second)
+	c.waitOut("already joined the database; starting it", 30*time.Second)
 
 	out := a.waitStatusSays(90*time.Second, "Waiting to reach the other nodes", "set-address --local")
 	if strings.Contains(out, "Cluster ,") || strings.Contains(out, "saved on none") {

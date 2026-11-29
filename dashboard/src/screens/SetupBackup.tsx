@@ -170,7 +170,7 @@ export function BackupApplied({ draft, onBlock }: { draft: DestDraft | null; onB
           </label>
           {!saved && (
             <p class="muted small" style={{ display: 'flex', gap: '6px' }}>
-              <I.Lock style={{ width: '14px', height: '14px', marginTop: '3px', flex: 'none' }} /> Tick this to go on. While a cluster computer runs, the Backups page can
+              <I.Lock style={{ width: '14px', height: '14px', marginTop: '3px', flex: 'none' }} /> Tick this to go on. While one of your computers runs, the Backups page can
               show it again.
             </p>
           )}

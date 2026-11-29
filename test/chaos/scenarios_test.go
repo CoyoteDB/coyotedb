@@ -4,6 +4,8 @@ package chaos
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -416,18 +418,21 @@ func (r *Run) expectResumeWithin(t time.Time, d time.Duration) {
 	r.C.Log.Event("writes resumed %s after the fault", got.Round(time.Millisecond))
 }
 
-// expectStatus: n's `status` must mention s (plain-words wording).
+// expectStatus: n's `status --details` must mention s. It exits 1 while
+// the database is Down (D76), which is still an answer.
 func (r *Run) expectStatus(n *Node, s string) {
 	err := poll(30*time.Second, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		out, err := n.CLI(ctx, "status")
-		return err == nil && strings.Contains(out, s)
+		out, err := n.CLI(ctx, "status", "--details")
+		var ee *exec.ExitError
+		answered := err == nil || (errors.As(err, &ee) && ee.ExitCode() == 1)
+		return answered && strings.Contains(out, s)
 	})
 	if err != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		out, _ := n.CLI(ctx, "status")
+		out, _ := n.CLI(ctx, "status", "--details")
 		r.C.Fail("status on %s does not say %q:\n%s", n.Name, s, out)
 	}
 }

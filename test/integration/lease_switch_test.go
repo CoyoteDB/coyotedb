@@ -120,7 +120,7 @@ func TestLeasePlannedSwitchWaitsForOldMain(t *testing.T) {
 	start := time.Now()
 	out, err := b.cli("switch", "--to", "node-b")
 	took := time.Since(start)
-	if err != nil || !strings.Contains(out, "node-b is now the main node") {
+	if err != nil || !strings.Contains(out, "node-b is now the main computer") {
 		t.Fatalf("switch with node-a frozen: %v\n%s", err, out)
 	}
 	waitFor(t, 30*time.Second, "node-b seen read-write", func() bool { f, _ := wb.times(); return !f.IsZero() })

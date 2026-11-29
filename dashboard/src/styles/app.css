@@ -208,7 +208,11 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .pill.big { font-size: var(--fs-ui); padding: 8px 14px 8px 10px; min-height: 38px; }
 .pill.big svg { width: 18px; height: 18px; }
 .topbar .pill { transition: background 240ms ease, color 240ms ease; }
-@media (max-width: 440px) { .topbar .pill .pill-text { display: none; } .topbar .pill { padding: 6px; } }
+/* Phones: a short word stays next to the icon, so the pill never reads as a second icon button (audit). */
+.pill .pill-short { display: none; }
+@media (max-width: 440px) { .topbar .pill .pill-text { display: none; } .topbar .pill .pill-short { display: inline; } .topbar .pill { padding: 5px 9px 5px 7px; } }
+/* The narrowest phones: the brand mark without its word leaves room for the short status. */
+@media (max-width: 400px) { .topbar .logo-word { display: none; } }
 
 /* ---------- Node diagram ---------- */
 .diagram { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper-2); padding: 12px; }
@@ -388,6 +392,7 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .big-choice .go { font: 500 var(--fs-ui)/1 var(--font-mono); letter-spacing: var(--track-label); text-transform: uppercase; color: var(--accent); margin-top: 6px; }
 
 .switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+@media (max-width: 480px) { .switch-row.stack-sm { flex-direction: column; align-items: stretch; gap: 12px; } .switch-row.stack-sm > .btn { align-self: flex-start; } }
 .toggle { position: relative; flex: none; width: 52px; height: 30px; margin-top: 2px; }
 .toggle input { position: absolute; inset: -7px; opacity: 0; cursor: pointer; margin: 0; width: calc(100% + 14px); height: calc(100% + 14px); }
 .toggle span { position: absolute; inset: 0; border-radius: 999px; background: var(--line-strong); transition: background 0.2s ease; pointer-events: none; }
@@ -660,3 +665,37 @@ dialog.modal.wide { width: min(680px, calc(100vw - 32px)); }
 .bk-card h2 { font-size: 1.35rem; margin: 2px 0 4px; }
 .bk-card p { margin: 0; color: var(--ink-2); }
 @media (max-width: 600px) { .bk-card { grid-template-columns: 32px minmax(0, 1fr); } .bk-card .btn { grid-column: 1 / -1; justify-self: start; } }
+
+/* ---------- Move a database in (§13a) ---------- */
+.mi-src { min-height: 84px; }
+.mi-mask code, code.mi-mask { overflow-wrap: anywhere; word-break: break-all; }
+.mi-picked { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.mi-picked code { font-size: 0.9rem; min-width: 0; }
+.mi-where { margin-top: 16px; }
+.mi-where summary { cursor: pointer; }
+.mi-where .panel { margin-top: 10px; }
+.mi-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.mi-steps { margin: 0; padding-left: 1.3em; color: var(--ink-2); }
+.mi-steps li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.mi-verdict { display: flex; align-items: center; gap: 8px; }
+.mi-verdict svg { width: 18px; height: 18px; flex: none; }
+.mi-verdict.t-ok svg { color: var(--moss); }
+.mi-verdict.t-attention svg { color: var(--amber); }
+.mi-verdict.t-bad svg { color: var(--down); }
+.mi-fixes { border: 0; margin: 0 0 18px; padding: 0; display: grid; gap: 10px; }
+.mi-fixes legend { margin-bottom: 8px; }
+.mi-list { margin-top: 18px; }
+.mi-list h3 { margin: 0 0 8px; }
+.mi-list .consequences { margin-bottom: 0; }
+.mi-why { margin: 8px 0 0; color: var(--ink); font-size: 0.92rem; }
+.mi-why-not { margin: 8px 0 0; padding-left: 1.1em; color: var(--ink-2); font-size: 0.9rem; }
+.mi-why-not li { margin-bottom: 4px; }
+.choice.off { cursor: default; background: var(--paper-2); }
+.choice.off .c-title { color: var(--ink-2); }
+.mi-progress { margin: 6px 0 4px; }
+.mi-progress .mi-phase { margin: 0 0 10px; font-weight: 500; }
+.mi-progress .meter { margin-bottom: 8px; }
+.mi-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; }
+.mi-card h2 { font-size: 1.2rem; margin: 2px 0 4px; }
+.mi-card p { margin: 0; color: var(--ink-2); }
+@media (max-width: 600px) { .mi-card { grid-template-columns: minmax(0, 1fr); } .mi-card .btn { justify-self: start; } }

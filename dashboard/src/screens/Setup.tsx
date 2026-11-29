@@ -5,9 +5,10 @@
 // routes (API.md §4), so nothing here asks for the status until it is.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, ApiError, errorCode, errorMessage } from '../api/client';
-import type { Address, Addresses, ApiErrorBody, InviteCheck, InviteResponse, Platform, Role, Setup as SetupT, Step } from '../api/types';
+import type { Address, Addresses, ApiErrorBody, Connection, InviteCheck, InviteResponse, NodeInfo, Platform, Role, Setup as SetupT, Step } from '../api/types';
 import * as I from '../components/icons';
 import { DockerJoinSteps } from '../components/DockerJoin';
+import { KeepRunning } from '../components/KeepRunning';
 import { Busy, CodeBlock, CopyButton, Eyebrow, Logo, Notice, useNow } from '../components/ui';
 import { hasFeature } from '../lib/features';
 import { clock, platformLabel, until } from '../lib/format';
@@ -16,6 +17,7 @@ import { explainError, failActions, inviteAddrs, retryStage, type FailAction, ty
 import { useStore } from '../lib/store';
 import { ThemeToggle } from '../lib/theme';
 import { nameProblem, sanitizeName, stepDetail, stepLabel } from '../lib/words';
+import { CA_PLACEHOLDER, PASSWORD_PLACEHOLDER, partsFor, url } from '../lib/snippets';
 import { navigate } from '../lib/router';
 import { applySetup, refreshSetup, refreshStatus, store } from '../state';
 import { EMPTY_DRAFT, type DestDraft } from '../lib/backups';
@@ -221,7 +223,7 @@ function Choose({ onPick }: { onPick: (p: Path) => void }) {
             <circle cx="60" cy="38" r="6" fill="var(--accent)" />
           </svg>
           <h2>Start a new database</h2>
-          <p>This computer becomes the main node. You can add more computers afterwards.</p>
+          <p>This computer becomes the main computer. You can add more computers afterwards.</p>
           <span class="go">Start new →</span>
         </button>
         <button type="button" onClick={() => onPick('join')}>
@@ -319,10 +321,10 @@ function InviteStep(p: {
 
   return (
     <>
-      <Eyebrow>Join a cluster</Eyebrow>
+      <Eyebrow>Join a database</Eyebrow>
       <h1>Paste the invite code</h1>
       <p class="lede">
-        On a computer that is already part of your database, open its dashboard and choose <strong>Add a computer</strong>, or run{' '}
+        On a computer that is already part of your database, open its control panel and choose <strong>Add a computer</strong>, or run{' '}
         <code>coyote invite</code>
         {inDocker && (
           <>
@@ -357,7 +359,7 @@ function InviteStep(p: {
             </p>
           ) : checking || !check ? (
             <p class="hint">
-              <I.Spinner class="spin" style={{ width: '14px', height: '14px', verticalAlign: '-2px' }} /> Checking the code and contacting the cluster…
+              <I.Spinner class="spin" style={{ width: '14px', height: '14px', verticalAlign: '-2px' }} /> Checking the code and contacting your database…
             </p>
           ) : (
             <>
@@ -370,7 +372,7 @@ function InviteStep(p: {
               {answered && (
                 <p class="ok">
                   <I.CheckCircle />
-                  <span>{probe?.via ? <>The cluster answered at <code>{probe.via}</code>.</> : 'The cluster answered.'} It is the cluster this code was made for.</span>
+                  <span>{probe?.via ? <>Your database answered at <code>{probe.via}</code>.</> : 'Your database answered.'} It is the one this code was made for.</span>
                 </p>
               )}
             </>
@@ -380,12 +382,12 @@ function InviteStep(p: {
 
       {check && wrongCluster && (
         <div style={{ marginTop: '16px' }}>
-          <Notice kind="bad" title="That is not the cluster this code was made for" role="alert">
+          <Notice kind="bad" title="That is not the database this code was made for" role="alert">
             <p>
               {probe?.message ||
-                'A computer answered, but it is not the cluster this code was made for, so nothing was sent to it. Check that the code is the newest one, or make a new invite.'}
+                'A computer answered, but it is not the database this code was made for, so nothing was sent to it. Check that the code is the newest one, or make a new invite.'}
             </p>
-            <p>On a computer in your cluster, make a new invite (Add a computer in its dashboard, or run <code>{inDocker ? 'docker exec coyote coyote invite' : 'coyote invite'}</code>) and paste that code here.</p>
+            <p>On a computer that is already part of your database, make a new invite (Add a computer in its control panel, or run <code>{inDocker ? 'docker exec coyote coyote invite' : 'coyote invite'}</code>) and paste that code here.</p>
             {recheck}
           </Notice>
         </div>
@@ -393,7 +395,7 @@ function InviteStep(p: {
 
       {check && unreachable && (
         <div style={{ marginTop: '16px' }}>
-          <Notice kind="warn" title="Cannot reach the cluster from here yet">
+          <Notice kind="warn" title="Cannot reach your database from here yet">
             <p>
               {probe?.message ||
                 <>
@@ -415,11 +417,11 @@ function InviteStep(p: {
               <input type="radio" name="role" checked={p.role === 'data'} onChange={() => p.setRole('data')} />
               <span class="c-title">A data computer</span>
               <div class="c-body">
-                Holds a full, live copy of the database and can take over as the main node.
+                Holds a full, live copy of the database and can take over as the main computer.
                 <p class="muted small">
                   {probe?.platform
-                    ? `Must run ${platformLabel(probe.platform)}, like the cluster’s other data computers.`
-                    : 'Best on the same system as the cluster’s other data computers. If it is not, the cluster says so when this computer joins.'}
+                    ? `Must run ${platformLabel(probe.platform)}, like your database’s other data computers.`
+                    : 'Best on the same system as your database’s other data computers. If it is not, you are told when this computer joins.'}
                 </p>
               </div>
             </label>
@@ -428,7 +430,7 @@ function InviteStep(p: {
               <span class="c-title">
                 A witness <span class="tag neutral">Any system</span>
               </span>
-              <div class="c-body">Holds no data. It only helps the others agree, so switch-over can happen by itself. A small always-on computer is ideal.</div>
+              <div class="c-body">Holds no data; it only helps the others agree, so a copy can take over by itself. A small always-on computer is ideal.</div>
             </label>
           </div>
         </fieldset>
@@ -436,8 +438,8 @@ function InviteStep(p: {
 
       {check && p.allowMixed && p.role === 'data' && (
         <div style={{ marginTop: '16px' }}>
-          <Notice kind="info" title="The cluster will check this computer first">
-            <p>This computer is a different kind than the cluster’s data computers. When it joins, the cluster checks that it stores data exactly like them, and refuses it if not.</p>
+          <Notice kind="info" title="Your database checks this computer first">
+            <p>This computer is a different kind than your database’s data computers. When it joins, your database checks that it stores data exactly like them, and refuses it if not.</p>
           </Notice>
         </div>
       )}
@@ -446,7 +448,7 @@ function InviteStep(p: {
         <div style={{ marginTop: '16px' }}>
           <Notice kind="bad" title="This computer can’t hold a copy of this database" role="alert">
             <p>
-              The cluster’s data computers run <strong>{platformLabel(probe.platform)}</strong>. This computer runs <strong>{platformLabel(p.platform)}</strong>. PostgreSQL’s files only
+              Your database’s data computers run <strong>{platformLabel(probe.platform)}</strong>. This computer runs <strong>{platformLabel(p.platform)}</strong>. PostgreSQL’s files only
               work between identical systems, so mixing them could corrupt data.
             </p>
             <p>
@@ -490,9 +492,9 @@ function NameStep(p: {
         if (!problem) p.onNext();
       }}
     >
-      <Eyebrow>{p.path === 'create' ? 'New database' : p.clusterFromInvite ? `Joining ${p.clusterFromInvite}` : 'Join a cluster'}</Eyebrow>
+      <Eyebrow>{p.path === 'create' ? 'New database' : p.clusterFromInvite ? `Joining ${p.clusterFromInvite}` : 'Join a database'}</Eyebrow>
       <h1>Name this computer</h1>
-      <p class="lede">The name shows in the dashboard and in messages like “kitchen-pc stopped responding”. Pick something you will recognise.</p>
+      <p class="lede">The name shows in the control panel and in messages like “kitchen-pc stopped responding”. Pick something you will recognise.</p>
       <div class="field" style={{ marginTop: '24px' }}>
         <label for="nodename">Computer name</label>
         <input
@@ -528,7 +530,7 @@ function NameStep(p: {
             Name for the database <span class="muted">(optional)</span>
           </label>
           <input id="clustername" class="input" value={p.clusterName} maxLength={64} placeholder="For example: Bakery orders" onInput={(e) => p.setClusterName(e.currentTarget.value)} />
-          <p class="hint">Shown at the top of every dashboard. You can change it later.</p>
+          <p class="hint">Shown at the top of the control panel. You can change it later.</p>
         </div>
       )}
       <Nav onBack={p.onBack}>
@@ -615,7 +617,11 @@ function AddressStep(p: {
       : ctr && /^(127\.|localhost$|0\.0\.0\.0$|::1?$)/i.test(customVal.trim())
         ? 'That address only reaches this container. Type the address other computers use to reach the computer that runs Docker.'
         : '';
-  const ready = !!value && !customProblem && !p.starting;
+  // Outside a container a loopback address works, but no other computer can
+  // ever join (audit: setup page). Allowed after an explicit "Use it anyway".
+  const [allowLoop, setAllowLoop] = useState(false);
+  const loopOnly = !ctr && custom && /^(127\.|localhost$|::1$)/i.test(customVal.trim());
+  const ready = !!value && !customProblem && (!loopOnly || allowLoop) && !p.starting;
 
   return (
     <form
@@ -625,7 +631,7 @@ function AddressStep(p: {
         p.onStart(value);
       }}
     >
-      <Eyebrow>{p.path === 'create' ? 'New database' : 'Join a cluster'}</Eyebrow>
+      <Eyebrow>{p.path === 'create' ? 'New database' : 'Join a database'}</Eyebrow>
       <h1>How will the other computers reach this one?</h1>
       {ctr ? (
         <p class="lede">
@@ -689,8 +695,22 @@ function AddressStep(p: {
                   {custom && (
                     <div class="field" style={{ marginTop: '10px' }}>
                       <label class="visually-hidden" for="custom-addr">Address or host name</label>
-                      <input id="custom-addr" class="input mono" value={customVal} onInput={(e) => setCustomVal(e.currentTarget.value)} placeholder={ctr ? '192.168.1.10' : 'office-mini.local'} autoCapitalize="off" spellcheck={false} aria-invalid={customProblem ? 'true' : undefined} />
+                      <input id="custom-addr" class="input mono" value={customVal} onInput={(e) => { setCustomVal(e.currentTarget.value); setAllowLoop(false); }} placeholder={ctr ? '192.168.1.10' : 'office-mini.local'} autoCapitalize="off" spellcheck={false} aria-invalid={customProblem ? 'true' : undefined} />
                       {customProblem && <p class="error"><I.Warn />{customProblem}</p>}
+                    </div>
+                  )}
+                  {loopOnly && (
+                    <div style={{ marginTop: '12px' }}>
+                      <Notice kind="warn" title={allowLoop ? 'This database stays on this computer' : 'Only this computer can use that address'}>
+                        <p>
+                          {customVal.trim()} only works on this computer: other computers can never join. Use it only if this database stays on this one computer.
+                        </p>
+                        {!allowLoop && (
+                          <button type="button" class="btn small ghost" onClick={() => setAllowLoop(true)}>
+                            Use it anyway
+                          </button>
+                        )}
+                      </Notice>
                     </div>
                   )}
                 </div>
@@ -705,7 +725,7 @@ function AddressStep(p: {
           <span>
             {p.role === 'witness'
               ? 'Backups: a witness holds no data, so it keeps no backups.'
-              : 'Backups follow the cluster’s settings: nothing to choose here. This computer starts saving its changes as soon as it has its copy.'}
+              : 'Backups follow your database’s settings: nothing to choose here. This computer starts saving its changes as soon as it has its copy.'}
           </span>
         </p>
       )}
@@ -718,7 +738,7 @@ function AddressStep(p: {
       )}
       <Nav onBack={p.starting ? undefined : p.onBack}>
         <button type="submit" class="btn accent" disabled={!ready}>
-          <Busy busy={p.starting}>{p.path === 'create' ? 'Start the database' : p.role === 'witness' ? 'Join as a witness' : p.allowMixed ? 'Join (the cluster checks this computer first)' : 'Join and copy the data'}</Busy>
+          <Busy busy={p.starting}>{p.path === 'create' ? 'Start the database' : p.role === 'witness' ? 'Join as a witness' : p.allowMixed ? 'Join (your database checks this computer first)' : 'Join and copy the data'}</Busy>
         </button>
       </Nav>
     </form>
@@ -797,7 +817,7 @@ function ProgressStep({ setup, code, busy, onAction, backups }: { setup: SetupT;
     ? op === 'join' ? 'Joining did not finish' : 'Setting up did not finish'
     : done
       ? op === 'join' ? (role === 'witness' ? 'This computer is now a witness' : 'This computer is now a copy') : 'Your database is running'
-      : op === 'join' ? `Joining ${pr?.cluster_name || 'the cluster'}` : 'Setting up your database';
+      : op === 'join' ? `Joining ${pr?.cluster_name || 'your database'}` : 'Setting up your database';
 
   return (
     <>
@@ -853,7 +873,7 @@ function ProgressStep({ setup, code, busy, onAction, backups }: { setup: SetupT;
           <div class="btn-row">
             {extra.includes('mixed') && (
               <button type="button" class="btn accent" disabled={working} onClick={() => void act('mixed')}>
-                <Busy busy={pending === 'mixed'}>Join anyway (the cluster checks this computer first)</Busy>
+                <Busy busy={pending === 'mixed'}>Join anyway (your database checks this computer first)</Busy>
               </button>
             )}
             {extra.includes('witness') && (
@@ -880,12 +900,17 @@ function Success({ op, role, backups }: { op: 'create' | 'join'; role: Role; bac
   const [blocked, setBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [node, setNode] = useState<NodeInfo | null | undefined>(undefined);
+  const container = useStore(store, (s) => s.version)?.container;
   const now = useNow(30000);
-  const finish = async () => {
+  useEffect(() => {
+    api.node().then(setNode, () => setNode(null));
+  }, []);
+  const finish = async (to = '/') => {
     chosenBackup = null;
     await refreshStatus().catch(() => undefined);
     store.set({ wizard: false });
-    navigate('/', true);
+    navigate(to, true);
   };
   const makeInvite = async () => {
     setBusy(true);
@@ -904,14 +929,25 @@ function Success({ op, role, backups }: { op: 'create' | 'join'; role: Role; bac
         {op === 'create'
           ? 'It is real PostgreSQL 18, running on this computer. Right now the data is on this computer only.'
           : role === 'witness'
-            ? 'It holds no data. It helps the other computers agree, so switch-over can happen by itself.'
-            : 'It has a full copy of the data and follows the main node live. If the main node stops, it can take over.'}
+            ? 'It holds no data; it only helps the others agree, so a copy can take over by itself.'
+            : 'It has a full copy of the data and follows the main computer live. If the main computer stops, it can take over.'}
       </p>
+      {role === 'data' && <ConnectApp blocked={blocked} onOpen={() => void finish('/connect')} />}
+      <div class="panel" style={{ marginTop: '20px' }} aria-labelledby="keep-h">
+        <h2 id="keep-h" class="section-title">Keep it running</h2>
+        {node === undefined ? (
+          <div class="skeleton" style={{ height: '48px' }} aria-label="Loading" />
+        ) : node ? (
+          <KeepRunning node={node} container={container} />
+        ) : (
+          <p class="ink2" style={{ margin: 0 }}>Closing the window CoyoteDB was started in stops the database on this computer. Settings in the control panel says how to keep it running.</p>
+        )}
+      </div>
       {op === 'create' && backups && <BackupApplied draft={chosenBackup} onBlock={setBlocked} />}
       {op === 'create' && (
         <div class="panel" style={{ marginTop: '20px' }}>
           <h2 class="section-title">Next: add a second computer</h2>
-          <p class="ink2">A second computer keeps a live copy. With a third (or a small witness), switch-over happens by itself.</p>
+          <p class="ink2">A second computer keeps a live copy. With a third (or a small witness), a copy takes over by itself when one stops.</p>
           <p class="muted small">A second data computer must run the same system as this one. A witness can run any.</p>
           {!invite ? (
             <>
@@ -935,7 +971,7 @@ function Success({ op, role, backups }: { op: 'create' | 'join'; role: Role; bac
                 <DockerJoinSteps d={invite.docker} role={invite.role ?? 'data'} />
               ) : (
                 <>
-                  <p class="ink2" style={{ margin: 0 }}>On the other computer, install CoyoteDB and open its dashboard, choose <strong>Join</strong> and paste the code. Or run this and paste the code when it asks:</p>
+                  <p class="ink2" style={{ margin: 0 }}>On the other computer, install CoyoteDB and run <code>coyote setup</code>, choose <strong>Join</strong> and paste the code. Or run this and paste the code when it asks:</p>
                   <CodeBlock title="On the other computer" code={invite.command ?? 'coyote join'} what="join command">
                     <span class="prompt">$ </span>
                     {invite.command ?? 'coyote join'}
@@ -948,9 +984,68 @@ function Success({ op, role, backups }: { op: 'create' | 'join'; role: Role; bac
       )}
       <div class="wizard-nav">
         <button type="button" class="btn accent" disabled={blocked} onClick={() => void finish()}>
-          Go to the dashboard <I.Arrow />
+          Open the control panel <I.Arrow />
         </button>
       </div>
     </>
+  );
+}
+
+/**
+ * The app's connection string (GET /v1/connection: the application role
+ * through the client port, never the administrator), with the password and
+ * certificate path as placeholders; the Connect page fills them in.
+ */
+function ConnectApp({ onOpen, blocked }: { onOpen: () => void; blocked: boolean }) {
+  const [conn, setConn] = useState<Connection | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let tries = 0;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let live = true;
+    const load = () =>
+      api.connection().then(
+        (c) => {
+          if (!live) return;
+          setConn(c);
+          // Right after a create the app's user is still being made.
+          if ((c.pending || c.hosts.length === 0) && ++tries < 30) t = setTimeout(load, 2000);
+        },
+        () => live && setFailed(true),
+      );
+    void load();
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, []);
+  const ready = conn && !conn.pending && conn.hosts.length > 0;
+  const dbUrl = ready ? url(partsFor(conn, conn.hosts, null, null)) : '';
+  return (
+    <div class="panel" style={{ marginTop: '20px' }} aria-labelledby="conn-h">
+      <h2 id="conn-h" class="section-title">Connect your app</h2>
+      {ready ? (
+        <>
+          <p class="ink2">
+            Put this in your app’s settings, for example as <code>DATABASE_URL</code> in its <code>.env</code> file. It lists every data computer, so your app keeps working
+            when one stops or after a switch-over.
+          </p>
+          <CodeBlock title="DATABASE_URL" code={dbUrl} what="connection string" />
+          <p class="muted small" style={{ marginTop: '10px' }}>
+            <code>{PASSWORD_PLACEHOLDER}</code> and <code>{CA_PLACEHOLDER}</code> stand for the password and the security certificate: the Connect your app page shows both,
+            and code for your language.
+          </p>
+        </>
+      ) : failed ? (
+        <p class="ink2">The connection string for your app is on the Connect your app page.</p>
+      ) : (
+        <p class="ink2" aria-live="polite">
+          <I.Spinner class="spin" style={{ width: '14px', height: '14px', verticalAlign: '-2px' }} /> Preparing the database for your apps…
+        </p>
+      )}
+      <button type="button" class="btn" disabled={blocked} onClick={onOpen} style={{ marginTop: '4px' }}>
+        Get the connection string <I.Arrow />
+      </button>
+    </div>
   );
 }

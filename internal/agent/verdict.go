@@ -1,0 +1,414 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"coyotedb.com/coyote/internal/cluster"
+)
+
+// The plain answer `coyote status` prints first: one of D26's five words,
+// one sentence, one next step. The rules are the dashboard's
+// (dashboard/src/lib/health.ts, summarize), so the terminal and the
+// control panel say the same thing; the words follow D74.
+
+// Status words (D26).
+const (
+	ToneOK        = "ok"
+	ToneOneCopy   = "one-copy"
+	ToneSwitching = "switching"
+	ToneAttention = "attention"
+	ToneDown      = "down"
+)
+
+var toneLabel = map[string]string{
+	ToneOK:        "All good",
+	ToneOneCopy:   "Running on one copy",
+	ToneSwitching: "Switching over",
+	ToneAttention: "Needs attention",
+	ToneDown:      "Down",
+}
+
+// Verdict is the first line of `coyote status`.
+type Verdict struct {
+	Tone     string
+	Label    string // "All good", "Down", ...
+	Sentence string
+	// Next is the one thing to do ("" when there is nothing to do).
+	Next string
+}
+
+// Down reports whether the database cannot take writes, as this computer
+// sees it: no computer is the main one, the main computer does not answer
+// this one and no takeover is under way, or not enough computers reach
+// each other to agree on a main one. `coyote status` exits 1 then.
+func (v Verdict) Down() bool { return v.Tone == ToneDown }
+
+// ComputerRow is one line of the computer table in plain words.
+type ComputerRow struct {
+	Name  string
+	This  bool
+	Role  string // "main", "copy", "witness"
+	State string // "following live, up to date", "not responding", ...
+}
+
+// StatusVerdict is the plain answer for a status (pure; unit-tested).
+func StatusVerdict(s DashStatus, now time.Time) Verdict {
+	res := func(tone, sentence, next string) Verdict {
+		return Verdict{Tone: tone, Label: toneLabel[tone], Sentence: sentence, Next: next}
+	}
+	if s.Waiting != nil {
+		return res(ToneAttention, "This computer has not reached the other computers since it started; it keeps trying.",
+			"Start the other computers if they are off. The problems below say more.")
+	}
+	var data, witnesses, voters []MemberView
+	var main *MemberView
+	for i := range s.Nodes {
+		n := &s.Nodes[i].MemberView
+		if n.Role == string(cluster.RoleWitness) {
+			witnesses = append(witnesses, *n)
+		} else {
+			data = append(data, *n)
+		}
+		if n.Suffrage == string(cluster.Voter) {
+			voters = append(voters, *n)
+		}
+		if n.Primary {
+			main = n
+		}
+	}
+	mainName := s.Cluster.PrimaryName
+	h := s.Health
+	down := func(n MemberView) bool { return !n.This && !n.Reachable }
+
+	// 1. A switch-over or takeover is running.
+	if sw := h.Switching; sw != nil {
+		switch {
+		case sw.Kind == "planned":
+			return res(ToneSwitching, fmt.Sprintf("Moving the main role from %s to %s. Apps are disconnected briefly and reconnect by themselves.", sw.From, sw.To), "")
+		case sw.Step == "waiting_lease":
+			wait := " shortly"
+			if sw.TakeoverInMS != nil {
+				wait = " in about " + plainDuration(time.Duration(*sw.TakeoverInMS)*time.Millisecond)
+			}
+			return res(ToneSwitching, fmt.Sprintf("%s stopped responding. Another computer takes over by itself%s.", sw.From, wait),
+				"Nothing to do: wait a moment and run this again.")
+		}
+		return res(ToneSwitching, fmt.Sprintf("%s is taking over from %s.", orText(sw.To, "A copy"), sw.From), "")
+	}
+
+	// 2. Not enough computers reach each other to agree.
+	if s.Cluster.LeaderID == "" && len(voters) > 1 {
+		var away []string
+		for _, n := range s.Nodes {
+			if down(n.MemberView) {
+				away = append(away, n.Name)
+			}
+		}
+		next := "Check that the computers are on and can reach each other; the database starts again by itself."
+		if len(away) > 0 {
+			next = fmt.Sprintf("Start %s again (or check its network); the database starts again by itself, with every saved write.", orList(away))
+		}
+		return res(ToneDown, "Not enough computers reach each other to agree on a main computer, so the database is paused to keep your data safe.", next)
+	}
+
+	// 3. No main computer.
+	if main == nil && mainName == "" {
+		return res(ToneDown, "No computer is the main one right now, so the database cannot take reads or writes.",
+			"This usually clears by itself in seconds. If it does not, check that the computers can reach each other.")
+	}
+
+	// 4. The main computer does not answer this one.
+	if main != nil && down(*main) {
+		code := h.FailoverCode
+		if code == "waiting_lease" {
+			return res(ToneSwitching, fmt.Sprintf("%s stopped responding. Another computer takes over by itself shortly.", mainName),
+				"Nothing to do: wait a moment and run this again.")
+		}
+		if (len(data) == 2 && len(witnesses) == 0) || code == "two_nodes" {
+			return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding. The database waits until it is back.", mainName),
+				fmt.Sprintf("Start %s again: the database comes back by itself, with every saved write. Then add a witness (%s invite) so a copy takes over by itself next time.", mainName, cmdName))
+		}
+		if code == "no_eligible_copy" {
+			return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding, and no copy is safe to take over.", mainName),
+				fmt.Sprintf("Start %s again: no copy has all of the latest writes, so none is made the main computer (that could lose data).", mainName))
+		}
+		return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding.", mainName),
+			fmt.Sprintf("Start %s again, or check its network.", mainName))
+	}
+
+	// 5. Writes are on hold, waiting for a copy.
+	if h.WritesBlocked {
+		var missing []string
+		for _, n := range data {
+			if n.InSyncSet && !n.Primary && !strings.HasPrefix(n.Replication, "streaming") {
+				missing = append(missing, n.Name)
+			}
+		}
+		who := "a copy"
+		if len(missing) > 0 {
+			who = orList(missing)
+		}
+		if s.Cluster.Mode == cluster.ModeStrict {
+			return res(ToneAttention, fmt.Sprintf("Writes are on hold: %s is waiting for %s to come back.", mainName, who),
+				fmt.Sprintf("Start %s again. You chose to wait rather than run on one copy (%s settings).", who, cmdName))
+		}
+		left := "for the time set in the settings"
+		if h.DegradeInMS != nil {
+			left = "about " + plainDuration(time.Duration(*h.DegradeInMS)*time.Millisecond)
+		}
+		return res(ToneAttention, fmt.Sprintf("%s stopped responding. Writes wait %s, then carry on with one copy.", who, left),
+			fmt.Sprintf("Start %s again.", who))
+	}
+
+	// 6. Running on one copy.
+	if len(data) > 1 && (h.OneCopy || !s.Cluster.StandbyEligible) {
+		since := h.OneCopySince
+		if since.IsZero() {
+			since = s.Cluster.StandbyEligibleSince
+		}
+		when := ""
+		if !since.IsZero() {
+			when = " since " + clockText(since, now)
+		}
+		return res(ToneOneCopy, fmt.Sprintf("Your data is only on %s right now%s. Writes still work.", mainName, when),
+			"Bring the copy back (start it, or wait while it catches up); protection returns by itself.")
+	}
+
+	// 7. Something else needs a look.
+	for _, n := range s.Nodes {
+		m := n.MemberView
+		switch {
+		case m.Report != nil && m.Report.State == "needs-attention":
+			what := m.Name + " needs attention."
+			if m.Primary {
+				what = m.Name + ", the main computer, needs attention."
+			}
+			return res(ToneAttention, what, firstSentenceOr(strings.TrimPrefix(m.Report.Message, "Needs attention: "), "Its log has the details."))
+		case down(m) && m.Role == string(cluster.RoleWitness):
+			if len(data) == 2 {
+				return res(ToneAttention, fmt.Sprintf("The witness %s is not responding. Your data is safe, but until it is back no copy takes over by itself.", m.Name),
+					fmt.Sprintf("Start %s again.", m.Name))
+			}
+			return res(ToneAttention, fmt.Sprintf("The witness %s is not responding.", m.Name), fmt.Sprintf("Start %s again.", m.Name))
+		case down(m):
+			left := 0
+			for _, d := range data {
+				if !down(d) {
+					left++
+				}
+			}
+			return res(ToneAttention, fmt.Sprintf("%s is not responding. Your data is still on %s.", m.Name, plural(left, "computer", "computers")),
+				fmt.Sprintf("Start %s again (%s up on that computer), or check its network.", m.Name, cmdName))
+		case m.Status == cluster.StatusNeedsReclone && (m.Report == nil || m.Report.State != "cloning"):
+			return res(ToneAttention, fmt.Sprintf("%s was away too long to catch up. It copies all the data again; this starts by itself.", m.Name), "")
+		case m.Role == string(cluster.RoleData) && !m.Primary && m.Report != nil && m.Report.State == "standby" && m.Replication == "not connected" && !m.This:
+			return res(ToneAttention, fmt.Sprintf("%s is running but not following the main computer.", m.Name), "The problems below say why.")
+		}
+	}
+
+	// 8. The database is fine, its backups are not (never "All good" then).
+	if b := s.Backup; b != nil && b.Enabled && b.Problem != "" {
+		return res(ToneAttention, "Backups need attention. Your database itself is fine.", backupNext(b))
+	}
+
+	// 9. All good.
+	live := 0
+	for _, n := range data {
+		if n.Primary || strings.HasPrefix(n.Replication, "streaming") {
+			live++
+		}
+	}
+	switch {
+	case len(data) <= 1:
+		return res(ToneOK, fmt.Sprintf("Your database is running on %s. Its data is on this one computer, with no copy yet.", mainName),
+			fmt.Sprintf("To keep it running when a computer stops, add more computers: %s invite.", cmdName))
+	case len(data) == 2 && len(witnesses) == 0:
+		if h.WritesWait {
+			return res(ToneOK, "Your data is saved on 2 computers. Every write reaches both before it is confirmed.",
+				fmt.Sprintf("Add a witness so a copy takes over by itself if the main computer stops: %s invite.", cmdName))
+		}
+		return res(ToneOK, fmt.Sprintf("Your database is running on %s, with a copy on the second computer.", mainName),
+			fmt.Sprintf("Add a witness so a copy takes over by itself if the main computer stops: %s invite.", cmdName))
+	case len(data) == 2:
+		return res(ToneOK, fmt.Sprintf("Your data is saved on %s, and %s keeps watch. If one stops, the other takes over by itself.", plural(live, "computer", "computers"), witnesses[0].Name), "")
+	}
+	k := max(s.Cluster.SyncK, 1)
+	if k+1 < live {
+		return res(ToneOK, fmt.Sprintf("Each saved write is on at least %d computers; all %d have it within moments. If one stops, another takes over by itself.", k+1, live), "")
+	}
+	return res(ToneOK, fmt.Sprintf("Your data is saved on %s. If one stops, another takes over by itself.", plural(live, "computer", "computers")), "")
+}
+
+// ComputerRows is the computer table of `coyote status` in plain words.
+func ComputerRows(s DashStatus) []ComputerRow {
+	mainDown := false
+	for _, n := range s.Nodes {
+		if n.Primary && !n.This && !n.Reachable {
+			mainDown = true
+		}
+	}
+	rows := make([]ComputerRow, 0, len(s.Nodes))
+	for _, n := range s.Nodes {
+		m := n.MemberView
+		r := ComputerRow{Name: m.Name, This: m.This, Role: "copy"}
+		switch {
+		case m.Role == string(cluster.RoleWitness):
+			r.Role = "witness"
+		case m.Primary:
+			r.Role = "main"
+		}
+		r.State = computerState(m, r.Role, mainDown)
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func computerState(m MemberView, role string, mainDown bool) string {
+	if !m.This && !m.Reachable {
+		if m.Status == cluster.StatusNeedsReclone {
+			return "not responding; copies all the data again when back"
+		}
+		return "not responding"
+	}
+	rep := m.Report
+	if m.Status == cluster.StatusNeedsReclone && (rep == nil || rep.State != "cloning") {
+		return "needs a fresh copy (starts by itself)"
+	}
+	if rep != nil {
+		switch rep.State {
+		case "needs-attention":
+			return "needs attention"
+		case "cloning":
+			if rep.Progress != nil {
+				return fmt.Sprintf("copying the data, %d%%", *rep.Progress)
+			}
+			return "copying the data"
+		case "rejoining":
+			return "catching up with the new main computer"
+		case "waiting":
+			if rep.Marker != "" {
+				return "stopped, will come back as a copy"
+			}
+			return "waiting"
+		case "", "starting":
+			return "starting"
+		}
+	}
+	switch role {
+	case "witness":
+		return "watching (holds no data)"
+	case "main":
+		return "taking reads and writes"
+	}
+	if mainDown {
+		return "waiting for the main computer"
+	}
+	if !strings.HasPrefix(m.Replication, "streaming") {
+		if m.Replication == "" {
+			return "copy, not following yet"
+		}
+		return "not following the main computer"
+	}
+	lag := "up to date"
+	if m.LagBytes > 64<<10 {
+		lag = humanSize(m.LagBytes) + " behind"
+	} else if m.LagBytes < 0 {
+		lag = "how far behind is not known"
+	}
+	if !m.InSyncSet || !strings.HasSuffix(m.Replication, "(sync)") {
+		return "following live, " + lag + " (writes do not wait for it)"
+	}
+	return "following live, " + lag
+}
+
+// cmdName is the program's name in sentences.
+const cmdName = "coyote"
+
+func backupNext(b *BackupView) string {
+	if b.Destination.Kind == "s3" {
+		return "Check that this computer can reach the cloud storage and that its keys still work (" + cmdName + " backup)."
+	}
+	return "Check that the drive with the backup folder is plugged in and has free space (" + cmdName + " backup)."
+}
+
+func firstSentenceOr(s, def string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return def
+	}
+	return upperFirst(s)
+}
+
+func orText(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// orList is "a", "a or b", "a, b or c".
+func orList(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// plainDuration is "20 seconds", "3 minutes", "1 hour 5 min".
+func plainDuration(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	switch {
+	case s < 1:
+		return "less than a second"
+	case s < 60:
+		return plural(s, "second", "seconds")
+	}
+	m := s / 60
+	if m < 60 {
+		return plural(m, "minute", "minutes")
+	}
+	h, rm := m/60, m%60
+	if h >= 24 {
+		return plural(h/24, "day", "days")
+	}
+	if rm > 0 {
+		return fmt.Sprintf("%s %d min", plural(h, "hour", "hours"), rm)
+	}
+	return plural(h, "hour", "hours")
+}
+
+// clockText is "14:05" today, "Jan 2 14:05" another day (local time).
+func clockText(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	y1, m1, d1 := t.Date()
+	y2, m2, d2 := now.Date()
+	if y1 == y2 && m1 == m2 && d1 == d2 {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
+}
+
+// humanSize is "12.0 MB".
+func humanSize(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f kB", float64(n)/(1<<10))
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+}

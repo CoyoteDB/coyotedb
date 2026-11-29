@@ -33,14 +33,14 @@ func cmdDevCluster(sub string, args []string, stdout, stderr io.Writer) int {
 		count = fs.Int("count", 1, "how many of them must confirm each commit")
 	case "status", "cut-stream", "resume-stream":
 	case "promote", "set-upstream", "rewind", "reclone", "demote":
-		fmt.Fprintf(stderr, "This node is part of a cluster: its agent does %q by itself. To move the main node, use `%s dev switch --to <node>`.\n", sub, brand.Command)
+		fmt.Fprintf(stderr, "This node is part of a cluster: its agent does %q by itself. To make another computer the main one, use `%s switch --to COMPUTER`.\n", sub, brand.Command)
 		return 2
 	default:
 		fmt.Fprintf(stderr, "Unknown dev command %q.\n\n", sub)
 		devUsage(stderr)
 		return 2
 	}
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)

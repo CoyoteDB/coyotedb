@@ -67,6 +67,12 @@ func (t Target) AppURLFor(db string) string {
 // connect opens a session as the application role on the main node,
 // through the client port.
 func (t Target) connect(ctx context.Context, db string) (*pgx.Conn, error) {
+	return t.connectNamed(ctx, db, "coyote-migrate")
+}
+
+// connectNamed is connect with another application_name (the lock's
+// session is found by it).
+func (t Target) connectNamed(ctx context.Context, db, appName string) (*pgx.Conn, error) {
 	s, err := t.dbURL(db)
 	if err != nil {
 		return nil, err
@@ -76,7 +82,7 @@ func (t Target) connect(ctx context.Context, db string) (*pgx.Conn, error) {
 		return nil, fmt.Errorf("read the cluster's connection string: %w", err)
 	}
 	cfg.Password = t.Password
-	cfg.RuntimeParams["application_name"] = "coyote-migrate"
+	cfg.RuntimeParams["application_name"] = appName
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = 15 * time.Second
 	}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Problem } from '../../src/api/types';
-import { addressProblemsFor, hostLabel, otherWarnings, paragraphs, problemsOf, suggestLabel } from '../../src/lib/problems';
+import { addressProblemsFor, hostLabel, otherWarnings, paragraphs, problemsOf, problemView, suggestLabel } from '../../src/lib/problems';
+import { scenarioStatus } from './fixtures';
 
 const gone: Problem = {
   code: 'address_gone',
@@ -36,10 +37,22 @@ describe('problems', () => {
     expect(otherWarnings({ warnings: ['a'] })).toEqual(['a']);
   });
 
-  it('lists problems before warnings and treats a missing list as empty', () => {
-    expect(problemsOf({ problems: [twoNodes, gone] }).map((p) => p.code)).toEqual(['address_gone', 'two_nodes']);
+  it("keeps the server's order, and treats a missing list as empty", () => {
+    expect(problemsOf({ problems: [gone, twoNodes] }).map((p) => p.code)).toEqual(['address_gone', 'two_nodes']);
     expect(problemsOf({})).toEqual([]);
     expect(problemsOf(null)).toEqual([]);
+  });
+
+  it('main computer gone (2, no witness): "main is off" leads, address advice is secondary (audit #1)', () => {
+    const st = scenarioStatus('two-main-down');
+    const ps = problemsOf(st);
+    expect(ps.map((p) => p.code)).toEqual(['main_unreachable', 'no_leader', 'peers_unreachable']);
+    expect(problemView(ps[0]!, st)).toEqual({ hideFix: true }); // "fails over by itself where it can" is not true here
+    expect(problemView(ps[2]!, st)).toEqual({ secondary: true });
+    // With evidence that an address changed, the advice is not demoted.
+    const withGone = { ...st, problems: [...st.problems!, gone] };
+    expect(problemView(ps[2]!, withGone)).toEqual({});
+    expect(problemsOf(withGone).map((p) => p.code)).toEqual(['main_unreachable', 'no_leader', 'peers_unreachable', 'address_gone']); // as sent
   });
 
   it('finds the address problems of one computer', () => {

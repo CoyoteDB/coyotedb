@@ -366,7 +366,7 @@ func (a *Agent) clusterStatus(ctx context.Context) Status {
 	now := time.Now()
 	probs, rest := statusProblems(st, s, primaryReport, a.name, now)
 	probs = append(a.addressProblems(st, s, now), probs...)
-	probs = dropCoveredByAddress(probs)
+	probs = orderProblems(dropCoveredByAddress(probs))
 	s.Problems = probs
 	s.Warnings = append(summaries(probs), rest...)
 	if c := s.Controller; c != nil {
@@ -428,7 +428,7 @@ func (a *Agent) addressProblems(st cluster.State, s Status, now time.Time) []Pro
 			lines = append(lines, fmt.Sprintf("%s at %s (%s)", p.Name, strings.Join(p.Addresses, ", "), state))
 		}
 		waited := time.Duration(w.ForMS) * time.Millisecond
-		p := newProblem(codeWaitingForCluster, a.name, fmt.Sprintf("This node has not heard from the cluster since it started %s ago and is waiting to reach the other nodes.", waited.Round(time.Second)))
+		p := newProblem(codeWaitingForCluster, a.name, fmt.Sprintf("This computer has not heard from the others since it started %s ago and is waiting to reach them.", waited.Round(time.Second)))
 		if len(lines) > 0 {
 			p.Summary += " It knows them as: " + strings.Join(lines, "; ") + "."
 		}
@@ -491,14 +491,14 @@ func (a *Agent) peersUnreachable(peers []WaitingPeer, now time.Time) Problem {
 			peers = append(peers, WaitingPeer{Name: cmp.Or(p.Name, p.ID), Addresses: append(slices.Clone(p.Local), p.Recorded...)})
 		}
 	}
-	p := newProblem(codePeersUnreachable, a.name, "No other node answers at the addresses this node knows. If these computers got new addresses (a router restart can do that), "+
-		"tell each computer where the others are now: on each one run `"+brand.Command+" node set-address --local NODE NEWHOST:PORT` for each other node.")
+	p := newProblem(codePeersUnreachable, a.name, "None of your other computers answer. If they are off, start them again. Only if they got new addresses (after a router restart, for example), "+
+		"tell each computer where the others are now: on each one run `"+brand.Command+" node set-address --local NAME NEWHOST:PORT` for each other computer.")
 	for _, w := range peers {
 		p.Evidence = append(p.Evidence, fmt.Sprintf("%s: known at %s; no answer from here.", w.Name, strings.Join(w.Addresses, ", ")))
 		p.Commands = append(p.Commands, fmt.Sprintf("%s node set-address --local %s NEWHOST:%s", brand.Command, w.Name, firstPort(w.Addresses)))
 	}
-	p.Evidence = append(p.Evidence, fmt.Sprintf("This node (%s) started %s ago and has had no leader since.", a.name, time.Since(a.clusterOpened).Round(time.Second)))
-	p.Fix = "Start the other computers. If their addresses changed, run the commands below on each computer (with the other nodes' new addresses); once a majority reach each other, the cluster runs again and each node shows the address to record for it. To avoid this, reserve each computer's address in your router, or use Tailscale."
+	p.Evidence = append(p.Evidence, fmt.Sprintf("This computer (%s) started %s ago and has had no leader since.", a.name, time.Since(a.clusterOpened).Round(time.Second)))
+	p.Fix = "Start the other computers. Only if their addresses changed, run the commands below on each computer (with the other computers' new addresses); once a majority reach each other, the database runs again and each computer shows the address to record for it. To avoid this, reserve each computer's address in your router, or use Tailscale."
 	p.finish("", a.name, now)
 	return p
 }
@@ -550,11 +550,11 @@ func health(st cluster.State, s Status) Health {
 		h.WritesWait = true
 		h.Copies = "Writes are waiting for a copy on " + strings.Join(waiting, " or ") + ", and none is connected."
 	case !mainSeen && st.PrimaryID != "" && len(st.DataMembers()) > 1:
-		h.Copies = "Whether writes reach a copy is not known here: the main node does not answer this node."
+		h.Copies = "Whether writes reach a copy is not known here: the main computer does not answer this computer."
 	case h.OneCopy && len(st.DataMembers()) > 1:
 		h.Copies = "Running on one copy" + sinceText(st.StandbyEligibleSince) + ": writes are saved on " + h.MainNode + " only."
 	case len(st.DataMembers()) <= 1:
-		h.Copies = "One data node: writes are saved on " + h.MainNode + " only."
+		h.Copies = "One data computer: writes are saved on " + h.MainNode + " only."
 	default:
 		h.Copies = "Writes are not waiting for any copy right now."
 	}
@@ -570,7 +570,7 @@ func health(st cluster.State, s Status) Health {
 		}
 	}
 	if h.Failover == "" && st.PrimaryID != "" && len(st.DataMembers()) == 2 && !hasWitness(st) {
-		h.Failover = "Two data nodes and no witness: if the main node dies, no other node takes over by itself. Add a witness to make that automatic."
+		h.Failover = "Two computers and no witness: if the main computer stops, the database waits until it is back. Add a witness and a copy takes over by itself."
 	}
 	return h
 }
@@ -647,7 +647,7 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 				ev = append(ev, fmt.Sprintf("%s (%s): %s from %s.", n.Name, n.Suffrage, map[bool]string{true: "answers", false: "no answer"}[n.Reachable], viewer))
 			}
 		}
-		add(codeNoLeader, "", "The cluster has no leader right now: not enough voting nodes can reach each other. Nothing can change until they do.", "", time.Time{}, ev...)
+		add(codeNoLeader, "", "The computers cannot agree right now (no leader): not enough voting computers reach each other. Nothing can change until they do.", "", time.Time{}, ev...)
 	}
 	for _, n := range s.Nodes {
 		if n.Report != nil && n.Report.State == "needs-attention" {
@@ -655,9 +655,9 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 		}
 	}
 	if st.PrimaryID == "" {
-		add(codeNoMain, "", "No node is the main node right now.", "", time.Time{}, fmt.Sprintf("Cluster term (epoch) %d, as %s knows it.", st.Epoch, viewer))
+		add(codeNoMain, "", "No computer is the main one right now.", "", time.Time{}, fmt.Sprintf("Cluster term (epoch) %d, as %s knows it.", st.Epoch, viewer))
 	} else if primary == nil {
-		add(codeMainUnreachable, s.Cluster.PrimaryName, fmt.Sprintf("The main node (%s) is not reachable from here.", s.Cluster.PrimaryName), "", time.Time{},
+		add(codeMainUnreachable, s.Cluster.PrimaryName, fmt.Sprintf("%s, the main computer, does not answer this computer.", s.Cluster.PrimaryName), "", time.Time{},
 			fmt.Sprintf("%s could not get a status report from %s at %s.", viewer, s.Cluster.PrimaryName, strings.Join(st.Members[st.PrimaryID].Addresses, ", ")))
 	}
 	// Rule 9: a lost sync standby blocks writes until the controller
@@ -666,11 +666,11 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 		msg := fmt.Sprintf("Writes are waiting: every write must reach a copy on %s, and not enough of them are connected. ", strings.Join(syncNames, " or "))
 		switch {
 		case st.Settings.SingleDataNodeMode == cluster.ModeStrict:
-			msg += "This cluster is set to strict, so writes wait until a copy is back."
+			msg += "This database is set to wait (strict), so writes wait until a copy is back."
 		case s.Cluster.LeaderID == "":
-			msg += "Letting the main node carry on alone needs a leader, and the cluster has none right now, so writes wait until a copy or a leader is back."
+			msg += "Letting the main computer carry on alone needs the computers to agree, and they cannot right now, so writes wait until a copy or a leader is back."
 		default:
-			msg += fmt.Sprintf("If no copy is back within %s of losing it, the main node carries on alone.", st.Settings.DegradeAfter)
+			msg += fmt.Sprintf("If no copy is back within %s of losing it, the main computer carries on alone.", plainDuration(st.Settings.DegradeAfter))
 		}
 		var since time.Time
 		if c := s.Controller; c != nil && c.View.WritesWaitingFor > 0 {
@@ -692,12 +692,19 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 	switch failoverCode(st, s) {
 	case "waiting_lease":
 		c := s.Controller
-		add(codeWaitingLease, s.Cluster.PrimaryName, fmt.Sprintf("The main node (%s) has not renewed its lease for %s; another node takes over once it has surely run out.", s.Cluster.PrimaryName, c.View.LeaseAge.Round(100*time.Millisecond)),
+		add(codeWaitingLease, s.Cluster.PrimaryName, fmt.Sprintf("%s, the main computer, has not renewed its lease for %s; a copy takes over by itself once it has surely run out.", s.Cluster.PrimaryName, c.View.LeaseAge.Round(100*time.Millisecond)),
 			"", now.Add(-c.View.LeaseAge), fmt.Sprintf("Lease last renewed %s ago, as the leader (%s) sees it.", c.View.LeaseAge.Round(100*time.Millisecond), s.Cluster.LeaderName))
 	case "no_eligible_copy":
 		add(codeNoEligibleCopy, s.Cluster.PrimaryName, s.Controller.View.FailoverBlocked, "", time.Time{})
 	case "two_nodes":
-		add(codeTwoNodes, s.Cluster.PrimaryName, s.Controller.View.FailoverBlocked, "", time.Time{})
+		add(codeTwoNodes, s.Cluster.PrimaryName, twoNodesSummary(s.Cluster.PrimaryName), s.Controller.View.FailoverBlocked, time.Time{})
+	default:
+		// The stopped main computer was also the leader (audit B1): this
+		// computer sees no leader, not the controller's two_nodes, but the
+		// advice is the same.
+		if st.PrimaryID != "" && primary == nil && twoDataNoWitness(st) {
+			add(codeTwoNodes, s.Cluster.PrimaryName, twoNodesSummary(s.Cluster.PrimaryName), "", time.Time{})
+		}
 	}
 	rest = append(rest, mixedWarnings(st)...)
 	for _, n := range s.Nodes {
@@ -706,13 +713,31 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 			if n.Primary && primary == nil {
 				continue // main_unreachable says it
 			}
-			add(codeNodeUnreachable, n.Name, fmt.Sprintf("%s is not reachable.", n.Name), "", time.Time{},
+			add(codeNodeUnreachable, n.Name, fmt.Sprintf("%s does not answer this computer.", n.Name), "", time.Time{},
 				fmt.Sprintf("%s could not get a status report from %s at %s.", viewer, n.Name, strings.Join(n.Addresses, ", ")))
 		case n.Report != nil && n.Report.State == "waiting" && n.Report.Message != "":
 			add(codeNodeWaiting, n.Name, fmt.Sprintf("%s: %s", n.Name, n.Report.Message), "", time.Time{}, "Its own report says: "+n.Report.Message)
 		}
 	}
 	return out, rest
+}
+
+// twoDataNoWitness: exactly two data computers and no witness (D17).
+func twoDataNoWitness(st cluster.State) bool {
+	data, witnesses := 0, 0
+	for _, m := range st.Members {
+		if m.Role == cluster.RoleData {
+			data++
+		} else {
+			witnesses++
+		}
+	}
+	return data == 2 && witnesses == 0
+}
+
+// twoNodesSummary: two data computers, no witness, the main one gone.
+func twoNodesSummary(main string) string {
+	return fmt.Sprintf("%s, the main computer, does not answer. With two computers and no witness, nobody takes over by itself: the database waits until it is back.", main)
 }
 
 // failoverCode is the machine form of why the main node is not being

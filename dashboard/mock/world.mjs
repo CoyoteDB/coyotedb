@@ -4,7 +4,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { decodeInvite } from '../src/lib/invite.ts';
 import { encodeInvite, garble } from './invite.mjs';
 import { makeBackup, statusView, tickBackup } from './backups.mjs';
-import { addressGone, addressUnreachable, afterSetAddress, answersAt } from './problems.mjs';
+import { makeMigrate, tickMigrate } from './migrate.mjs';
+import { addressGone, addressUnreachable, afterSetAddress, answersAt, mainGoneTwo, orderProblems } from './problems.mjs';
 
 export const SPEED = Number(process.env.MOCK_SPEED || 1);
 /** About 11 s from the main node's last lease renewal to a takeover (lease 10 s, D33). */
@@ -70,6 +71,10 @@ function baseWorld(o = {}) {
     downloaded: false,
     agentDown: false,
     appPassword: MOCK_PASSWORD,
+    /** Installed as a background service (`coyote service install`). Most first runs are started by hand. */
+    service: false,
+    /** The kind of container the agent runs in ('docker'), or '' (D68). */
+    container: '',
     ...o,
   };
 }
@@ -98,7 +103,18 @@ function member(w, nodes, selfName, primaryName, leaderName = primaryName) {
   // Backups (§13): a data node reports them; a witness has none.
   if (w.setup.role === 'data' && w.backup === undefined) w.backup = makeBackup(w.backupKind ?? 'healthy', { node: selfName, checkFails: w.backupKind === 'check-fails' });
   if (w.setup.role !== 'data') w.backup = null;
+  // Moving a database in (§13a): data nodes only; the main node is where a live copy runs.
+  w.migrate = w.setup.role === 'data' ? makeMigrate(w.migrateKind ?? 'none', { self: selfName, main: primaryName }) : null;
   return w;
+}
+
+/** A healthy cluster whose "Move a database in" page starts in the given state. */
+function migrateScenario(id, label, kind, selfName = 'node-a', primaryName = 'node-a') {
+  return {
+    id,
+    label,
+    make: () => member(baseWorld({ scenario: id, migrateKind: kind }), [node('node-a'), node('node-b', { lagBytes: 0 }), witness('pi-witness')], selfName, primaryName),
+  };
 }
 
 /** A healthy two-node cluster whose backups start in the given state. */
@@ -139,6 +155,15 @@ export const SCENARIOS = [
     },
   },
   {
+    id: 'docker',
+    label: '2 nodes, healthy, this one in Docker',
+    make: () => {
+      const w = member(baseWorld({ scenario: 'docker', container: 'docker' }), [node('node-a'), node('node-b', { lagBytes: 0, voter: false })], 'node-a', 'node-a');
+      history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node-a' }]]);
+      return w;
+    },
+  },
+  {
     id: 'two-copy-down',
     label: '2 nodes, copy down (one copy)',
     make: () => {
@@ -167,6 +192,7 @@ export const SCENARIOS = [
         'node-a',
         '', // node-a held the only vote (D17), so nothing can be decided without it
       );
+      w.problems = mainGoneTwo('node-a', 'node-b', '100.64.0.41:7481');
       history(w, [[4 * 60_000, 'node_unreachable', 'problem', { node: 'node-a' }]]);
       return w;
     },
@@ -320,6 +346,19 @@ export const SCENARIOS = [
     label: 'Backups: dashboard opened on the witness',
     make: () => member(baseWorld({ scenario: 'backups-witness' }), [node('node-a'), node('node-b', { lagBytes: 0 }), witness('pi-witness')], 'pi-witness', 'node-a'),
   },
+  migrateScenario('migrate-running', 'Move in: a one-time move is copying', 'running'),
+  migrateScenario('migrate-live', 'Move in: a live copy follows the old database', 'live'),
+  migrateScenario('migrate-live-replace', 'Move in: a live copy into a database that is not empty', 'live-replace'),
+  migrateScenario('migrate-look-failed', 'Move in: the first look at the cluster fails, the next one works', 'look-failed'),
+  migrateScenario('migrate-live-elsewhere', 'Move in: live copy on the main node, page on a copy', 'live-elsewhere', 'node-b', 'node-a'),
+  migrateScenario('migrate-cutover-pending', 'Move in: a switch stopped partway', 'cutover-pending'),
+  migrateScenario('migrate-cancel-pending', 'Move in: a cancel stopped partway', 'cancel-pending'),
+  migrateScenario('migrate-done', 'Move in: the move finished', 'done'),
+  migrateScenario('migrate-failed', 'Move in: the main node changed during the move', 'failed'),
+  migrateScenario('migrate-not-main', 'Move in: page on a copy (live copy not here)', 'none', 'node-b', 'node-a'),
+  migrateScenario('migrate-busy', 'Move in: a move runs from the command line', 'busy'),
+  migrateScenario('migrate-witness', 'Move in: page on the witness', 'none', 'pi-witness', 'node-a'),
+  { id: 'fresh-docker', label: 'Fresh install in Docker', make: () => fresh({ scenario: 'fresh-docker', container: 'docker' }) },
   { id: 'platform-mismatch', label: 'Join: different kind of computer (mixed OS)', make: () => fresh({ scenario: 'platform-mismatch', thisPlatform: MAC, joinError: 'mixed_os' }) },
   { id: 'invite-bad', label: 'Join: expired / garbled / used invite', make: () => fresh({ scenario: 'invite-bad', joinError: 'secret_used' }) },
   { id: 'join-unreachable', label: 'Join: cluster not reachable', make: () => fresh({ scenario: 'join-unreachable', probe: 'unreachable', joinError: 'unreachable' }) },
@@ -332,7 +371,7 @@ export const SCENARIOS = [
       w.setup = {
         ...w.setup,
         state: 'failed',
-        error: { error: 'This computer started joining a cluster but did not finish. Join again with the same invite code to finish, or start over.', code: 'unfinished_join' },
+        error: { error: 'This computer started joining a database but did not finish. Join again with the same invite code to finish, or start over.', code: 'unfinished_join' },
       };
       return w;
     },
@@ -441,15 +480,21 @@ export function status(w) {
     switching: null,
     promote: { allowed: false },
   };
+  // As the agent (status.go failoverCode): no leader is no_quorum first,
+  // also when the stopped main node held the only vote (audit B1).
   if (!w.leader && w.nodes.filter((n) => n.voter).length > 1) {
     health.failover_code = 'no_quorum';
     health.failover = 'Not enough voting nodes can reach each other.';
   } else if (!primaryUp && dataCount === 2 && witnessCount === 0) {
-    health.failover_code = 'two_nodes';
+    health.failover_code = w.leader ? 'two_nodes' : 'no_quorum';
     health.failover = 'Two data nodes and no witness: if the main node dies, no other node takes over by itself. Add a witness to make that automatic.';
     const self = byId(w, w.self);
-    if (self.role === 'data' && self.id !== w.primary) {
+    // A forced promote only where the agent has one (features.forced_promote,
+    // set by the server); otherwise the real agent's reason (dash_status.go).
+    if (self.role === 'data' && self.id !== w.primary && w.forcedPromote) {
       health.promote = { allowed: true, since: iso(primary.lastSeen), ...(w.standbyEligible ? {} : { may_lose_since: iso(w.eligibleSince) }) };
+    } else {
+      health.promote = { allowed: false, reason: `Switching over by hand while ${primary.name} is off is not available yet. Start ${primary.name} again: the database comes back by itself, with every saved write.` };
     }
   } else if (primaryUp && dataCount === 2 && witnessCount === 0) {
     health.failover = 'Two data nodes and no witness: if the main node dies, no other node takes over by itself. Add a witness to make that automatic.';
@@ -468,13 +513,14 @@ export function status(w) {
   }
 
   const warnings = [];
-  if (!w.leader) warnings.push('The cluster has no leader right now: not enough voting nodes can reach each other. Nothing can change until they do.');
-  if (primary && !primaryUp) warnings.push(`The main node (${primary.name}) is not reachable from here.`);
-  for (const n of nodes) if (!n.reachable && !n.this) warnings.push(`${n.name} is not reachable.`);
+  if (!w.leader) warnings.push('The computers cannot agree right now (no leader): not enough voting computers reach each other. Nothing can change until they do.');
+  if (primary && !primaryUp) warnings.push(`${primary.name}, the main computer, does not answer this computer.`);
+  for (const n of nodes) if (!n.reachable && !n.this) warnings.push(`${n.name} does not answer this computer.`);
   for (const n of w.nodes) if ((n.phase === 'waiting' || n.phase === 'needs-attention') && n.message && (n.up || n.id === w.self)) warnings.push(`${n.name}: ${n.message}`);
   if (health.failover && !warnings.includes(health.failover)) warnings.push(health.failover);
   // §5.1: every problem's summary is also a warning.
-  const problems = w.problems ?? [];
+  // The agent sends them in this order (orderProblems in internal/agent/problems.go).
+  const problems = orderProblems(w.problems ?? []);
   for (const p of problems) if (!warnings.includes(p.summary)) warnings.push(p.summary);
 
   return {
@@ -534,6 +580,7 @@ export function setupView(w) {
 export function tick(w, dt) {
   const k = (dt / 1000) * SPEED;
   tickBackup(w.backup, dt);
+  tickMigrate(w, w.migrate, dt, (kind, sev, props) => addEvent(w, kind, sev, props));
   // setup progress (the step order and fields of internal/agent/setup.go)
   const p = w.setup.progress;
   if (p && !p.done && (w.setup.state === 'creating' || w.setup.state === 'joining')) {
@@ -644,7 +691,7 @@ function completeSwitch(w) {
   }
   addEvent(w, 'main_changed', sw.kind === 'planned' ? 'info' : 'warning', { node: to.name, from: from.name, reason: sw.kind });
   w.switching = null;
-  if (sw.resolve) sw.resolve({ from: from.name, to: to.name, epoch: w.epoch, message: `${to.name} is now the main node.`, ...(sw.kind === 'forced' ? { forced: true } : {}) });
+  if (sw.resolve) sw.resolve({ from: from.name, to: to.name, epoch: w.epoch, message: `${to.name} is now the main computer.`, ...(sw.kind === 'forced' ? { forced: true } : {}) });
 }
 
 function finishSetup(w) {
@@ -774,14 +821,14 @@ export function checkInvite(w, b) {
   let probe = null;
   if (b.probe) {
     if (w.probe === 'ok') {
-      probe = { reachable: true, via: addrs[0], cluster_verified: true, message: `The cluster answered at ${addrs[0]}, and it is the cluster this code was made for.` };
+      probe = { reachable: true, via: addrs[0], cluster_verified: true, message: `Your database answered at ${addrs[0]}. It is the one this code was made for.` };
     } else if (w.probe === 'wrong_cluster') {
       probe = {
         reachable: false,
         cluster_verified: false,
         wrong_cluster: true,
         tried: addrs,
-        message: 'A machine answered, but it is not the cluster this code was made for, so nothing was sent to it. Check that the code is the newest one, or create a new invite.',
+        message: 'A computer answered, but it is not part of the database this code was made for, so nothing was sent to it. Check that the code is the newest one, or make a new invite code.',
       };
     } else {
       const port = /:(\d+)$/.exec(addrs[0] ?? '')?.[1] ?? '7481';
@@ -819,7 +866,7 @@ export function reset(w) {
 }
 
 export function createInvite(w, b) {
-  if (!w.leader) throw new HttpError(503, 'no_leader', 'could not create an invite (the cluster must have a leader): the cluster has no leader right now');
+  if (!w.leader) throw new HttpError(503, 'no_leader', 'could not make an invite code (the computers must be able to agree: is the main computer running?): the cluster has no leader right now');
   let ttl = 3_600_000;
   if (b.ttl) {
     const m = /^(\d+)(m|h)$/.exec(b.ttl);
@@ -834,7 +881,21 @@ export function createInvite(w, b) {
   const inviteId = createHash('sha256').update(secret).digest('hex').slice(0, 12);
   w.invites.unshift({ id: inviteId, role, created_at: iso(new Date()), expires: iso(expires), used: false });
   addEvent(w, 'invite_created', 'info', { role });
-  return { code, expires: iso(expires), id: inviteId, role, command: `coyote ${role === 'witness' ? 'witness' : 'join'}`, platform: LINUX };
+  const inv = { code, expires: iso(expires), id: inviteId, role, command: `coyote ${role === 'witness' ? 'witness' : 'join'}`, platform: LINUX };
+  if (w.container) inv.docker = dockerJoin(role, code);
+  return inv;
+}
+
+/** As internal/agent/container.go dockerJoin: the next computer's container (D68). */
+function dockerJoin(role, code) {
+  const witness = role === 'witness';
+  const ports = witness ? '-p 127.0.0.1:7480:7480 -p 7481:7481' : '-p 127.0.0.1:7480:7480 -p 7481:7481 -p 5432:5432';
+  const run = `docker run -d --name coyote --restart unless-stopped --stop-timeout 120${witness ? '' : ' --shm-size 256m'} ${ports} -v coyote-data:/data`;
+  return {
+    setup_command: `${run} coyotedb/coyote:0.2.0 setup`,
+    link_command: 'docker logs coyote',
+    cli_command: `${run} -e COYOTE_INVITE=${code} coyotedb/coyote:0.2.0 ${witness ? 'witness --name witness' : 'join --name NAME'} --advertise ADDRESS:7481`,
+  };
 }
 
 /** GET /v1/invites: unused unexpired ones, and used (or cancelled) ones from the last 24 h, newest first. */
@@ -845,14 +906,14 @@ export function openInvites(w) {
 
 export function findNode(w, ref) {
   const n = w.nodes.find((x) => x.name === ref || x.id === ref);
-  if (!n) throw new HttpError(404, 'unknown_member', `no node called "${ref}" in this cluster`);
+  if (!n) throw new HttpError(404, 'unknown_member', `there is no computer called "${ref}" in this database (\`coyote status\` lists them)`);
   return n;
 }
 
 export function removeMember(w, ref) {
   const n = findNode(w, ref);
-  if (n.id === w.self) throw new HttpError(409, 'is_self', 'that is this node; use `coyote leave` instead');
-  if (n.id === w.primary) throw new HttpError(409, 'is_primary', `${n.name} is the main node; move that role first (coyote switch --to <node>)`);
+  if (n.id === w.self) throw new HttpError(409, 'is_self', 'that is this computer; to take it out, use `coyote leave` instead');
+  if (n.id === w.primary) throw new HttpError(409, 'is_primary', `cannot remove ${n.name}: it is the main computer. Make another computer the main one first: coyote switch --to COMPUTER`);
   if (!w.leader) throw new HttpError(409, 'no_leader', 'the cluster has no leader right now');
   w.nodes = w.nodes.filter((x) => x !== n);
   if (dataNodes(w).length === 1) {
@@ -860,7 +921,7 @@ export function removeMember(w, ref) {
     w.eligibleSince = new Date();
   }
   addEvent(w, 'member_removed', 'warning', { node: n.name });
-  return { message: `Removed ${n.name}. Its database stops and it can no longer connect.` };
+  return { message: `Removed ${n.name}. Its database stops and it can no longer connect. To bring it back, give it a new invite code and an empty data folder.` };
 }
 
 export function renameMember(w, ref, name) {
@@ -875,9 +936,9 @@ export function renameMember(w, ref, name) {
 }
 
 export function leave(w) {
-  if (w.self === w.primary) throw new HttpError(409, 'failed', 'this node is the main node; move that role first (coyote dev switch --to <node>), then leave');
+  if (w.self === w.primary) throw new HttpError(409, 'failed', 'this computer is the main computer. Make another computer the main one first (coyote switch --to COMPUTER), then leave');
   w.setup = { state: 'left', role: null, suggested_name: byId(w, w.self).name, progress: null, error: null, removed_reason: 'left the cluster' };
-  return { message: 'Left the cluster.' };
+  return { message: 'This computer left the database. Its database was stopped; its data stays in its folder.' };
 }
 
 export function startSwitch(w, to, kind) {
@@ -913,7 +974,7 @@ export function setSettings(w, b) {
     if (k === 'single_data_node_mode' && v !== 'strict' && v !== 'degrade_after') throw new HttpError(400, 'bad_request', 'single_data_node_mode must be "strict" or "degrade_after"');
     if (k === 'cluster_name' && String(v).length > 64) throw new HttpError(400, 'bad_request', 'cluster_name must be at most 64 characters');
   }
-  if (!w.leader) throw new HttpError(409, 'no_leader', 'could not change the settings (the cluster must have a leader): the cluster has no leader right now');
+  if (!w.leader) throw new HttpError(409, 'no_leader', 'could not change the settings (the computers must be able to agree: is the main computer running?): the cluster has no leader right now');
   if (b.set.single_data_node_mode) w.mode = b.set.single_data_node_mode;
   if (b.set.degrade_after) w.degradeAfter = b.set.degrade_after;
   if (b.set.cluster_name !== undefined) w.clusterName = b.set.cluster_name;
@@ -931,7 +992,7 @@ export function nodeView(w, port) {
     data_dir: n.platform.os === 'darwin' ? '/Library/Application Support/CoyoteDB' : '/var/lib/coyote',
     advertise: [`${n.addr}:7481`],
     ports: { postgres: 5432, api: 7480, peer: 7481 },
-    service: true,
+    service: !!w.service,
     dashboard: { remote: w.remote, urls: [`http://127.0.0.1:${port}/`, ...(w.remote ? [`http://${n.addr}:7480/`] : [])] },
   };
 }
@@ -970,18 +1031,21 @@ export function connection(w) {
     local: self?.role === 'data' ? { host: '127.0.0.1', port: 5432 } : null,
     ca_file: caFile(w),
     ca_pem: MOCK_CA_PEM,
+    // D75 with the default 10 s lease: the client port's hold, and tcp_user_timeout.
+    connect_timeout: 30,
+    tcp_user_timeout: 10000,
   };
 }
 
 /** POST /v1/app-password: a new password for the application role (ConnInfo). */
 export function newAppPassword(w) {
-  if (!w.leader) throw new HttpError(503, 'no_leader', 'could not change the password (the cluster must have a leader): the cluster has no leader right now');
+  if (!w.leader) throw new HttpError(503, 'no_leader', 'could not change the password (the computers must be able to agree: is the main computer running?): the cluster has no leader right now');
   w.appPassword = randomBytes(18).toString('base64url');
   addEvent(w, 'settings_changed', 'info', { message: 'The application password was changed.' });
   const hosts = dataHosts(w).map((n) => `${n.addr}:5432`);
   const esc = (v) => encodeURIComponent(v);
   return {
-    url: `postgresql://app:${esc(w.appPassword)}@${hosts.join(',')}/app?sslmode=verify-full&sslrootcert=${esc(caFile(w))}&target_session_attrs=read-write&connect_timeout=10`,
+    url: `postgresql://app:${esc(w.appPassword)}@${hosts.join(',')}/app?sslmode=verify-full&sslrootcert=${esc(caFile(w))}&target_session_attrs=read-write&connect_timeout=30&tcp_user_timeout=10000`,
     hosts,
     user: 'app',
     database: 'app',
@@ -1017,7 +1081,7 @@ export function setAddresses(w, ref, b) {
   if (!probes.some((p) => p.ok) && !b.force) {
     return { node: n.name, probes, recorded: false, message: `None of these addresses answered as ${n.name} from this machine, so nothing was changed. If ${n.name} is down, or only other machines can reach it, run the command again with --force.` };
   }
-  if (!w.leader) throw new HttpError(503, 'no_leader', 'record the addresses (the cluster must have a leader): the cluster has no leader right now');
+  if (!w.leader) throw new HttpError(503, 'no_leader', 'could not record the addresses (the computers must be able to agree; if they cannot, use --local): the cluster has no leader right now');
   n.addresses = addrs;
   if (movedTo.some((a) => addrs.includes(a))) {
     // The new address is recorded: the others reach it again.
@@ -1029,10 +1093,3 @@ export function setAddresses(w, ref, b) {
 }
 
 export const MOCK_PASSWORD = 'kq3V-mock-password_9zLw';
-
-export function sampleAgents() {
-  return {
-    mcp: { url: 'http://127.0.0.1:7480/mcp', transport: 'streamable-http' },
-    keys: [{ id: 'k_7f3a', name: 'Claude Code on laptop', access: 'read_only', created_at: iso(ago(5 * 86_400_000)), last_used_at: iso(ago(3_600_000)) }],
-  };
-}

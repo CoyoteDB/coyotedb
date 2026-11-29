@@ -9,14 +9,14 @@ describe('status sentence for every scenario preset', () => {
     ['single', 'ok', /^Your database is running on node-a\. Its data is on this one computer, with no copy yet\.$/],
     ['two-healthy', 'ok', /^Your data is saved on 2 computers\. Every write reaches both before it is confirmed\.$/],
     ['two-copy-down', 'one-copy', /^Your data is only on node-a right now since \d+ minutes ago\.$/],
-    ['two-main-down', 'down', /^node-a, the main computer, is not responding, so the database is down\.$/],
+    ['two-main-down', 'down', /^node-a, the main computer, is not responding\. The database waits until it is back\.$/],
     ['two-witness', 'ok', /^Your data is saved on 2 computers, and pi-witness keeps watch\. If one stops, the other takes over by itself\.$/],
-    ['three-healthy', 'ok', /^Your data is saved on 3 computers\. If one stops, another takes over by itself\.$/],
+    ['three-healthy', 'ok', /^Each saved write is on at least 2 computers; all 3 have it within moments\. If one stops, another takes over by itself\.$/],
     ['failover', 'switching', /^node-a stopped responding\. Another computer takes over in about \d+ seconds?\.$/],
     ['needs-attention', 'attention', /^node-b needs attention\.$/],
     ['rejoining', 'one-copy', /^Your data is only on node-a right now since 25 minutes ago\.$/],
     ['needs-reclone', 'attention', /^node-c was away too long to catch up\. It copies all the data again; this starts by itself\.$/],
-    ['no-quorum', 'down', /^Not enough computers can reach each other to agree on a main node, so the database is paused to keep your data safe\.$/],
+    ['no-quorum', 'down', /^Not enough computers can reach each other to agree on a main computer, so the database is paused to keep your data safe\.$/],
   ];
   for (const [id, tone, sentence] of cases) {
     it(id, () => {
@@ -39,11 +39,49 @@ describe('status sentence for every scenario preset', () => {
     expect(s.nodes.find((n) => n.name === 'node-b')).toMatchObject({ condition: 'copying', progress: 34, conditionText: 'Copying the data · 34%' });
   });
 
-  it('two-main-down offers the forced switch and words the survivor calmly', () => {
-    const s = summarize(scenarioStatus('two-main-down'), now);
-    expect(s.actions).toEqual([{ label: 'Switch over', to: '/switch', primary: true }]);
-    expect(s.nodes.find((n) => n.name === 'node-b')?.conditionText).toBe('Waiting for the main node');
+  it('two-main-down, seen from the survivor: no button promised, never "open it there", what brings it back (audit #1, B1)', () => {
+    const st = scenarioStatus('two-main-down');
+    expect(st.health.promote).toMatchObject({ allowed: false });
+    expect(st.health.failover_code).toBe('no_quorum'); // the stopped main node was the leader
+    const s = summarize(st, now);
+    expect(s.actions).toEqual([{ label: 'Add a computer', to: '/add' }]);
+    expect(s.details[0]).toBe('Start node-a again: the database comes back by itself, with every saved write.');
+    expect(s.details[1]).toMatch(/^With two computers and no witness, node-b cannot tell .* Add a witness \(any small, always-on computer\) once node-a is back/);
+    expect(s.details.join(' ')).not.toMatch(/Switch over|open this|control panel on|dashboard on/i);
+    expect(s.details).toHaveLength(2); // the stale note is not repeated here
+    expect(s.protection).toMatchObject({ kind: 'waits' });
+    expect(s.nodes.find((n) => n.name === 'node-b')?.conditionText).toBe('Waiting for the main computer');
     expect(s.nodes.find((n) => n.name === 'node-a')).toMatchObject({ condition: 'down', conditionText: 'Not responding', note: 'Last heard from 4 minutes ago.' });
+  });
+
+  it('two-main-down with a forced promote offered keeps the Switch over action', () => {
+    const st = clone(scenarioStatus('two-main-down'));
+    st.health.promote = { allowed: true };
+    const s = summarize(st, now);
+    expect(s.actions).toEqual([{ label: 'Switch over', to: '/switch', primary: true }]);
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, so the database is down.');
+  });
+
+  it('backups failing: never "All good" (audit #10)', () => {
+    const st = scenarioStatus('backups-attention');
+    const s = summarize(st, now);
+    expect(s.tone).toBe('attention');
+    expect(s.label).toBe('Needs attention');
+    expect(s.sentence).toMatch(/^Backups need attention: saving changes has failed since (today|yesterday) \d/);
+    expect(s.details[0]).toMatch(/^Your database itself is fine\./);
+    expect(s.actions).toEqual([{ label: 'Fix backups', to: '/backups', primary: true }]);
+  });
+
+  it('a copy says "every write" only when every write waits for it (audit #10)', () => {
+    const three = summarize(scenarioStatus('three-healthy'), now);
+    expect(three.nodes.find((n) => n.name === 'node-b')!.note).toBe('In the group that confirms writes: each write waits until it is on at least one of node-b or node-c.');
+    const two = summarize(scenarioStatus('two-witness'), now);
+    expect(two.nodes.find((n) => n.name === 'node-b')!.note).toBe('Every write is saved here too before it is confirmed.');
+    const st = clone(scenarioStatus('three-healthy'));
+    st.cluster.sync_k = 2;
+    const all = summarize(st, now);
+    expect(all.nodes.find((n) => n.name === 'node-c')!.note).toBe('Every write is saved here too before it is confirmed.');
+    expect(all.sentence).toBe('Your data is saved on 3 computers. If one stops, another takes over by itself.');
   });
 
   it('no-quorum tells the person which computers to bring back', () => {
@@ -104,7 +142,7 @@ describe('edge cases', () => {
     st.health.switching = { kind: 'planned', from: 'node-a', to: 'node-b', started_at: now.toISOString(), step: 'catching_up' };
     const s = summarize(st, now);
     expect(s.tone).toBe('switching');
-    expect(s.sentence).toBe('Moving the main node from node-a to node-b. Apps are disconnected briefly and reconnect by themselves.');
+    expect(s.sentence).toBe('Moving the main role from node-a to node-b. Apps are disconnected briefly and reconnect by themselves.');
   });
 
   it('automatic takeover after the lease', () => {
@@ -147,7 +185,7 @@ describe('edge cases', () => {
     for (const n of st.nodes) n.primary = false;
     st.cluster.primary_id = '';
     st.cluster.primary_name = '';
-    expect(summarize(st, now)).toMatchObject({ tone: 'down', sentence: 'No computer is the main node right now, so the database cannot take reads or writes.' });
+    expect(summarize(st, now)).toMatchObject({ tone: 'down', sentence: 'No computer is the main one right now, so the database cannot take reads or writes.' });
   });
 
   it('stale view adds a note', () => {
@@ -181,7 +219,7 @@ describe('protection', () => {
   it('words what happens if a computer stops', () => {
     expect(protectionFor('one', 'degrade_after').kind).toBe('stops');
     expect(protectionFor('two', 'degrade_after').text).toBe(
-      'If the main computer stops, you press Switch over on the other one. If the copy stops, the main computer carries on alone after the wait set in Settings.',
+      'If the main computer stops, the database waits until it is back, with every saved write. If the copy stops, the main computer carries on alone after the wait set in Settings.',
     );
     expect(protectionFor('two', 'strict').text).toMatch(/writes wait until it is back/);
     expect(protectionFor('three_plus', 'strict')).toEqual({ kind: 'automatic', text: 'If one computer stops, another takes over by itself, usually in under 15 seconds. Apps reconnect on their own.' });

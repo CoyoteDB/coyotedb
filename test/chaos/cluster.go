@@ -502,7 +502,7 @@ func (n *Node) waitExit(d time.Duration) {
 
 // Restart runs plain `up` again and waits for the ready banner.
 func (n *Node) Restart(extraEnv ...string) {
-	n.launchReady("up", "", "Press Ctrl-C to stop.", 5*time.Minute, extraEnv...)
+	n.launchReady("up", "", "Keep this window open: closing it (or Ctrl-C) stops", 5*time.Minute, extraEnv...)
 }
 
 // PostmasterPID reads postmaster.pid (0 if none or not alive).
@@ -575,7 +575,7 @@ func (c *Cluster) Strays() []string {
 // until every copy is in the sync set and streaming.
 func (c *Cluster) Form() {
 	first := c.Nodes[0]
-	first.launchReady("up", "", "Press Ctrl-C to stop.", 10*time.Minute, c.FormEnv...)
+	first.launchReady("up", "", "Keep this window open: closing it (or Ctrl-C) stops", 10*time.Minute, c.FormEnv...)
 	s, err := pg.ReadSecretsFile(filepath.Join(first.Dir, "cluster.secrets"))
 	if err != nil {
 		c.t.Fatal(err)
@@ -598,7 +598,7 @@ func (c *Cluster) Form() {
 // the ready banner.
 func (c *Cluster) Join(n *Node, env ...string) {
 	cmd, code := c.joinArgs(n)
-	n.launchReady(cmd, code, "Press Ctrl-C to stop.", 5*time.Minute, env...)
+	n.launchReady(cmd, code, "Keep this window open: closing it (or Ctrl-C) stops", 5*time.Minute, env...)
 }
 
 // LaunchJoin starts n's join without waiting for it (for scenarios that

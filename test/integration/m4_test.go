@@ -9,7 +9,9 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -34,14 +36,22 @@ func (n *cnode) settings(kv ...string) {
 	n.mustCLI(append([]string{"settings", "set"}, kv...)...)
 }
 
-// waitStatusSays waits until `status` (human) on n contains every s.
+// isExit: err is the command's exit with this code.
+func isExit(err error, code int) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == code
+}
+
+// waitStatusSays waits until `status --details` (human: the plain view
+// plus the technical one) on n contains every s. Exit code 1 (Down, D76)
+// is an answer too.
 func (n *cnode) waitStatusSays(within time.Duration, s ...string) string {
 	n.t.Helper()
 	var out string
 	waitFor(n.t, within, "status to say "+strings.Join(s, " / "), func() bool {
 		var err error
-		out, err = n.cli("status")
-		if err != nil {
+		out, err = n.cli("status", "--details")
+		if err != nil && !isExit(err, 1) {
 			return false
 		}
 		for _, x := range s {
@@ -175,7 +185,7 @@ func TestM4PlannedSwitch(t *testing.T) {
 		t.Fatalf("switch to a witness: %v %s", err, out)
 	}
 	out := a.mustCLI("switch", "--to", "node-b")
-	if !strings.Contains(out, "node-b is now the main node") {
+	if !strings.Contains(out, "node-b is now the main computer") {
 		t.Fatalf("switch: %s", out)
 	}
 	if !b.isPrimary() {

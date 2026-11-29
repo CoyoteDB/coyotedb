@@ -32,18 +32,18 @@ import (
 // and a new computer on the new version can join.
 //
 //	COYOTE_DOCKER_FROM   the release the cluster starts on
-//	                     (default coyotedb/coyote:0.1.0, pulled if missing)
+//	                     (default coyotedb/coyote:0.1.1, pulled if missing)
 //	COYOTE_DOCKER_TO     the new image (default coyote-test/coyote:next),
 //	                     built from the working tree unless
 //	                     COYOTE_DOCKER_BUILD=0
-//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.1.1-test)
+//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.2.0-test)
 func TestDockerUpdate(t *testing.T) {
-	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.1.0")
+	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.1.1")
 	if _, err := docker(context.Background(), "image", "inspect", from); err != nil {
 		dockerT(t, 20*time.Minute, "pull", from)
 	}
 	to := env("COYOTE_DOCKER_TO", "coyote-test/coyote:next")
-	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.1.1-test")
+	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.2.0-test")
 	buildImage(t, to, "COYOTE_VERSION="+toVersion, "COYOTE_IMAGE="+to)
 	fromV, toV := imageVersion(t, from), imageVersion(t, to)
 	fromPG, toPG := imagePG(t, from), imagePG(t, to)
@@ -54,6 +54,7 @@ func TestDockerUpdate(t *testing.T) {
 
 	r := newRig(t, from)
 	n1, n2, n3, w := r.node("n1"), r.node("n2"), r.node("n3"), r.node("w")
+	var err error
 	r.form()
 	cfg := r.appConfig()
 
@@ -140,7 +141,13 @@ func TestDockerUpdate(t *testing.T) {
 	}
 
 	// 1. The copies, one at a time. The main node stays on the old version
-	// and keeps taking writes; the other copy keeps them saved.
+	// and keeps taking writes; the other copy keeps them saved. n2 comes
+	// back with its control panel published (127.0.0.1 only), as
+	// docker/README.md's setup line does, so the panel can be checked
+	// while the versions are mixed.
+	if n2.ctlPort, err = testports.Free(); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []node{n2, n3} {
 		replace(c, "join")
 		d := healthy("n1", 10*time.Minute)
@@ -169,6 +176,16 @@ func TestDockerUpdate(t *testing.T) {
 		moreWrites("after updating "+c.name, 100)
 	}
 
+	// 1b. Mixed versions: the main computer n1 still runs the old
+	// release, both copies the new one. On a new copy the status, the
+	// control panel and `coyote mcp` work; the read-only tools, which log
+	// in as coyote_reader (D77, made only by a main computer on the new
+	// release), refuse in plain words naming n1 and read nothing.
+	if out, err := r.admin(n1, "SELECT count(*) FROM pg_roles WHERE rolname = 'coyote_reader'"); err != nil || out != "0" {
+		t.Errorf("coyote_reader on the old main computer n1: %q %v, want none yet", out, err)
+	}
+	r.checkNewRelease(t, n2, "n1", true)
+
 	// 2. The witness.
 	replace(w, "witness")
 	waitFor(t, "the witness back", 5*time.Minute, func() error {
@@ -184,9 +201,11 @@ func TestDockerUpdate(t *testing.T) {
 	healthy("n1", 5*time.Minute)
 	moreWrites("after updating the witness", 100)
 
-	// 3. A planned switch-over to an updated copy.
+	// 3. A planned switch-over to an updated copy, asked on that copy
+	// (docker/README.md: "on any computer"): the new release forwards it
+	// to the leader, which still runs the old release.
 	at := time.Now()
-	out := dockerT(t, 7*time.Minute, "exec", n1.container(), "coyote", "switch", "--to", "n2")
+	out := dockerT(t, 7*time.Minute, "exec", n2.container(), "coyote", "switch", "--to", "n2")
 	t.Logf("switch: %s", strings.TrimSpace(out))
 	if fromPG == toPG {
 		d := healthy("n2", 5*time.Minute)
@@ -210,7 +229,7 @@ func TestDockerUpdate(t *testing.T) {
 				if m.Name != "n1" {
 					continue
 				}
-				if m.Report == nil || !strings.Contains(m.Report.Message, "A copy must run the same or a newer PostgreSQL than the main node") {
+				if m.Report == nil || !strings.Contains(m.Report.Message, "A copy must run the same or a newer PostgreSQL than the main computer") {
 					return fmt.Errorf("n1 reports %+v", m.Report)
 				}
 				if m.Report.PG != nil && (m.Report.PG.Running || m.Report.PG.Streaming) {
@@ -233,11 +252,25 @@ func TestDockerUpdate(t *testing.T) {
 	t.Logf("n1 back on the new version as a copy after %s", d.Round(time.Second))
 	moreWrites("after updating n1", 100)
 
+	// 4b. Every computer on the new release: the main computer n2 makes
+	// coyote_reader, and the read-only tools work.
+	waitFor(t, "coyote_reader made by the new main computer n2", 2*time.Minute, func() error {
+		out, err := r.admin(n2, "SELECT count(*) FROM pg_roles WHERE rolname = 'coyote_reader'")
+		if err != nil {
+			return err
+		}
+		if out != "1" {
+			return fmt.Errorf("roles: %s", out)
+		}
+		return nil
+	})
+	r.checkNewRelease(t, n2, "n2", false)
+	r.checkNewRelease(t, r.node("n3"), "n2", false)
+
 	// 5. A new computer on the new version can join the updated cluster
 	// (the cluster records the PostgreSQL build every node now runs, rule
 	// 1), and gets every row.
 	n4 := node{name: "n4"}
-	var err error
 	if n4.clusterPort, err = testports.Free(); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +331,61 @@ func TestDockerUpdate(t *testing.T) {
 	pr.halt()
 	probesStopped = true
 	pr.verdict()
+}
+
+// checkNewRelease checks, on data node n running the new release, what a
+// person and a coding tool on that computer use: `coyote status` (exit 0,
+// the verdict first), the control panel when n publishes it (sign in with
+// `coyote dashboard`'s link, the page and its status), and `coyote mcp`
+// as the Coding agents page starts it. With oldMain the main computer
+// still runs the release before: the read-only tools must refuse with
+// the plain words of D77 naming it, and read nothing. Without, they read.
+func (r *rig) checkNewRelease(t *testing.T, n node, main string, oldMain bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	out, err := docker(ctx, "exec", n.container(), "coyote", "status")
+	cancel()
+	if err != nil {
+		t.Errorf("%s: coyote status: %v\n%s", n.name, err, out)
+	} else {
+		t.Logf("%s: coyote status says %q", n.name, firstLine(out))
+	}
+
+	if n.ctlPort != 0 {
+		p := signIn(t, n.ctlPort, r.linkFromExec(n))
+		if code, b := p.do("GET", "/", nil, nil); code != 200 || !strings.Contains(strings.ToLower(b), "<html") {
+			t.Errorf("%s: control panel page: %d %s", n.name, code, firstLine(b))
+		}
+		var st struct {
+			Cluster struct {
+				PrimaryName string `json:"primary_name"`
+			} `json:"cluster"`
+		}
+		if code, b := p.do("GET", "/v1/status", nil, &st); code != 200 || st.Cluster.PrimaryName != main {
+			t.Errorf("%s: control panel status: %d, main %q, want %q: %s", n.name, code, st.Cluster.PrimaryName, main, firstLine(b))
+		} else {
+			t.Logf("%s: control panel signed in, status names %s the main computer", n.name, main)
+		}
+	}
+
+	cs, _ := mcpDockerSession(t, n)
+	defer cs.Close()
+	dmcpOK(t, cs, "status", map[string]any{}, nil)
+	text, isErr := dmcpCall(t, cs, "run_readonly_sql", map[string]any{"sql": "SELECT count(*) FROM dk"})
+	if oldMain {
+		want := "is not ready on the main computer (" + main + ")"
+		if !isErr || !strings.Contains(text, want) || !strings.Contains(text, "Nothing was read") || !strings.Contains(text, "Next") {
+			t.Errorf("%s: run_readonly_sql with %s on the old release: error=%v %q, want a refusal saying %q", n.name, main, isErr, text, want)
+		} else {
+			t.Logf("%s: coyote mcp read-only tool refuses while %s runs the old release: %s", n.name, main, firstLine(text))
+		}
+		return
+	}
+	if isErr {
+		t.Errorf("%s: run_readonly_sql after the update: %s", n.name, text)
+	} else {
+		t.Logf("%s: coyote mcp read-only tool answers after the update", n.name)
+	}
 }
 
 // imagePG is the PostgreSQL release an image's coyote runs ("18.7.0").

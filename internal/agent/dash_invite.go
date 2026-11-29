@@ -68,14 +68,14 @@ func probeInvite(ctx context.Context, inv *invite.Invite, redirect func(string) 
 		switch {
 		case r.err == nil:
 			return InviteProbe{Reachable: true, ClusterVerified: true, Via: r.addr,
-				Message: fmt.Sprintf("The cluster answered at %s, and it is the cluster this code was made for.", r.addr)}
+				Message: fmt.Sprintf("Your database answered at %s. It is the one this code was made for.", r.addr)}
 		case errors.Is(r.err, pki.ErrFingerprint):
 			p.WrongCluster = true
 		}
 	}
 	p.Tried = append([]string(nil), inv.Addrs...)
 	if p.WrongCluster {
-		p.Message = "A machine answered, but it is not the cluster this code was made for, so nothing was sent to it. Check that the code is the newest one, or create a new invite."
+		p.Message = "A computer answered, but it is not part of the database this code was made for, so nothing was sent to it. Check that the code is the newest one, or make a new invite code."
 	} else {
 		p.Message = fmt.Sprintf("No answer from %s. Check that the computer that made the code is running, that both computers are on the same network (or Tailscale), and that its firewall lets port %s in.",
 			strings.Join(inv.Addrs, ", "), firstPort(inv.Addrs))
@@ -137,7 +137,7 @@ func (d *dashServer) apiCancelInvite(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent) // already cancelled
 		return
 	case js.Used:
-		writeErr(w, http.StatusConflict, "secret_used", "that invite was already used; to take that computer out, remove it from the cluster", nil)
+		writeErr(w, http.StatusConflict, "secret_used", "that invite code was already used; to take that computer out, remove it", nil)
 		return
 	case !time.Now().Before(js.ExpiresAt):
 		writeErr(w, http.StatusConflict, "secret_expired", "that invite has already expired; it cannot be used any more", nil)
@@ -151,7 +151,7 @@ func (d *dashServer) apiCancelInvite(w http.ResponseWriter, r *http.Request) {
 			apiErr(w, err)
 			return
 		}
-		apiErr(w, fmt.Errorf("could not cancel the invite (the cluster must have a leader): %w", err))
+		apiErr(w, fmt.Errorf("could not cancel the invite code (the computers must be able to agree: is the main computer running?): %w", err))
 		return
 	}
 	d.a.log.Info("dashboard: invite cancelled", "id", id)

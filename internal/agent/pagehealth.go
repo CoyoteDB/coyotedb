@@ -186,7 +186,7 @@ func (h *pageHealth) report() *PageReport {
 	}
 	switch {
 	case h.role == "primary":
-		r.Scan = "not run on the main node (its checksum counters are watched)"
+		r.Scan = "not run on the main computer (its checksum counters are watched)"
 	case h.scanning && p != nil:
 		r.Scan, r.ScanPercent = fmt.Sprintf("running, about %d%%", p.Percent()), p.Percent()
 	case r.CheckedSinceStart:
@@ -328,7 +328,7 @@ func (a *Agent) pageDataReplaced() {
 	a.pages.retireNote = ""
 	a.pages.mu.Unlock()
 	a.log.Warn("page check: this copy's data was replaced (copied fresh); the damage record is cleared and a new pass starts")
-	a.say("This copy's data was copied fresh from the main node; the damaged pages are gone.")
+	a.say("This copy's data was copied fresh from the main computer; the damaged pages are gone.")
 }
 
 func (a *Agent) readPageCounters(ctx context.Context) (int64, string, string, error) {
@@ -353,7 +353,7 @@ func (a *Agent) pageDamage(why string) error {
 		return fmt.Errorf("write the damage marker: %w", err)
 	}
 	a.log.Error("page check: this copy's data is damaged; it will not be made the main node and is copied fresh from the main node", "damage", why)
-	a.say("This copy's data has damaged pages (%s). It will not be made the main node, and it is copied fresh from the main node.", why)
+	a.say("This copy's data has damaged pages (%s). It will not be made the main computer, and it is copied fresh from the main computer.", why)
 	return a.pages.update(func(r *pageRecord) {
 		if !slices.Contains(r.Damage, why) && len(r.Damage) < 8 {
 			r.Damage = append(r.Damage, why)
@@ -487,7 +487,7 @@ func (a *Agent) retireDamaged(ctx context.Context, st cluster.State) {
 	self := a.cn.ID()
 	me := st.Members[self]
 	if st.PrimaryID == "" || st.PrimaryID == self {
-		note("waiting for a main node to copy from")
+		note("waiting for a main computer to copy from")
 		return
 	}
 	if slices.Contains(st.Sync.Members, self) {
@@ -498,7 +498,7 @@ func (a *Agent) retireDamaged(ctx context.Context, st cluster.State) {
 			}
 		}
 		if st.Settings.SingleDataNodeMode == cluster.ModeStrict && others == 0 {
-			note("kept as the only copy (strict): it is never made the main node; replace it (remove this node and join it again)")
+			note("kept as the only copy (strict): it is never made the main computer; replace it (remove this computer and join it again)")
 			return
 		}
 		cctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -509,7 +509,7 @@ func (a *Agent) retireDamaged(ctx context.Context, st cluster.State) {
 			a.log.Info("page check: could not leave the sync set yet; will retry", "err", err)
 			return
 		}
-		note("left the sync set; copying fresh from the main node next")
+		note("left the sync set; copying fresh from the main computer next")
 		a.log.Warn("page check: left the sync set (not a failover candidate any more)")
 		return
 	}
@@ -522,7 +522,7 @@ func (a *Agent) retireDamaged(ctx context.Context, st cluster.State) {
 			a.log.Info("page check: could not mark this copy for a fresh copy yet; will retry", "err", err)
 			return
 		}
-		note("copying fresh from the main node")
+		note("copying fresh from the main computer")
 		a.log.Warn("page check: marked for a fresh copy from the main node")
 		a.kickLoop()
 	}

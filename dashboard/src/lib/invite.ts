@@ -198,6 +198,6 @@ export function inviteProblemText(p: InviteProblem | 'expired'): string {
     case 'version':
       return 'This code was made by a newer version of CoyoteDB. Update CoyoteDB on this computer first.';
     case 'expired':
-      return 'This invite code has expired. On a computer that is already in the cluster, make a new one.';
+      return 'This invite code has expired. On a computer that is already part of your database, make a new one.';
   }
 }

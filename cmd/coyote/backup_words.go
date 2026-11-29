@@ -48,7 +48,7 @@ func whereNote(s *agent.BackupView) string {
 	if s.Destination.PerNode {
 		parts = append(parts, "each data computer keeps its own full set")
 	} else {
-		parts = append(parts, "one shared set for the cluster")
+		parts = append(parts, "one shared set for all computers")
 	}
 	if s.Encrypted {
 		parts = append(parts, "encrypted")
@@ -222,15 +222,15 @@ func restoreNext(err error, check bool) string {
 	case errors.Is(err, backup.ErrNotRestorable):
 		return fmt.Sprintf("Pick a moment the backups reach: `%s backup` shows the range.", brand.Command)
 	case errors.Is(err, backup.ErrWrongKey):
-		return fmt.Sprintf("Use the backup key shown when the backups were set up (on a cluster computer: `%s backup key`), in %s.", brand.Command, backupKeyEnv)
+		return fmt.Sprintf("Use the backup key shown when the backups were set up (on one of the database's computers: `%s backup key`), in %s.", brand.Command, backupKeyEnv)
 	case strings.Contains(msg, "not empty"):
 		return "Pick a new folder name: a restore never writes over anything."
 	case strings.Contains(msg, "in use by another program"):
 		return "Another program uses that folder. Pick a new folder."
 	case check:
-		return fmt.Sprintf("Your running database is fine; this backup is not. Take a new one (`%s backup now --wait`) and check again. If that fails too, look at the backup lines in the node's log.", brand.Command)
+		return fmt.Sprintf("Your running database is fine; this backup is not. Take a new one (`%s backup now --wait`) and check again. If that fails too, look at the backup lines in this computer's log.", brand.Command)
 	}
-	return fmt.Sprintf("Nothing in the running cluster was changed. Fix the cause above and run the restore again into a new, empty folder. `%s backup` shows what can be restored.", brand.Command)
+	return fmt.Sprintf("Nothing in the running database was changed. Fix the cause above and run the restore again into a new, empty folder. `%s backup` shows what can be restored.", brand.Command)
 }
 
 // wrap breaks text into lines of at most width columns: the first line

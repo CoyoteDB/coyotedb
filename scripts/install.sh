@@ -28,7 +28,7 @@ set -eu
 RELEASE_BASE="${COYOTE_RELEASE_BASE:-}"
 INSTALL_DIR="${COYOTE_INSTALL_DIR:-/usr/local/bin}"
 PROGRAM="coyote"
-NEXT_STEP="Next: run 'coyote up' to start a new cluster on this machine, or 'coyote join <invite code>' to join one you already have."
+NEXT_STEP="Next: run 'coyote up' to start a new database on this computer, or 'coyote join' to add this computer to one you already have (it asks for the invite code)."
 
 DRY_RUN=0
 NO_SERVICE=0

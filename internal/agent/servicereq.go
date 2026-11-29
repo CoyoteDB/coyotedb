@@ -72,7 +72,7 @@ func (a *Agent) awaitServiceRequest(ctx context.Context) error {
 		if !logged {
 			logged = true
 			a.log.Info("waiting for a request", "file", ServiceRequestPath(a.node.StateDir))
-			a.say("This machine is not in a cluster yet. Waiting for `%s up` (new cluster) or `%s join` (it asks for the invite code).", brand.Command, brand.Command)
+			a.say("This computer is not set up yet. Waiting for `%s up` (a new database) or `%s join` (it asks for the invite code).", brand.Command, brand.Command)
 		}
 		select {
 		case <-ctx.Done():

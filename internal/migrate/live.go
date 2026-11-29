@@ -78,6 +78,7 @@ func (m *mover) startLive(ctx context.Context, adm *pgx.Conn, main0 MainNode) er
 
 	// Publication: the leaf tables (partitions are published one by one,
 	// which works from PostgreSQL 12 on).
+	m.phase(PhaseSubscribe)
 	tables := make([]string, 0, len(m.srcInfo.tables))
 	for _, t := range m.srcInfo.tables {
 		tables = append(tables, t.qualified())
@@ -119,7 +120,8 @@ func (m *mover) startLive(ctx context.Context, adm *pgx.Conn, main0 MainNode) er
 	}
 	m.say("  the main node subscribed to it (subscription %s)", name)
 	m.say("")
-	m.say("Copying the rows (the source stays in use)…")
+	m.phase(PhaseInitialCopy)
+	m.say("%s…", PhaseText(PhaseInitialCopy))
 	if err := m.followInitial(ctx, c, name); err != nil {
 		if ctx.Err() != nil {
 			m.say("Stopped watching. The live copy keeps running; see `coyote migrate --status`.")
@@ -232,6 +234,7 @@ func (m *mover) followInitial(ctx context.Context, c *pgx.Conn, name string) err
 		if st == nil {
 			return errors.New("the subscription disappeared")
 		}
+		m.prog(Progress{TablesDone: st.ready, TablesTotal: st.tables})
 		if st.tables > 0 && st.ready == st.tables {
 			m.say("  all %d %s copied; now following changes.", st.tables, plural(st.tables, "table", "tables"))
 			return nil
@@ -442,6 +445,14 @@ func Cancel(ctx context.Context, o Options) error {
 	}
 	defer ls.close(ctx)
 	m := ls.m
+	if !o.Locked {
+		release, err := Lock(ctx, o.Target, o.Who)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	m.phase(PhaseCleanup)
 	db := m.o.Target.Database
 	if !ls.obs.staging {
 		if ls.step == stepDone {
@@ -534,7 +545,11 @@ func (ls *liveSession) confirm(ctx context.Context) error {
 	}
 	if len(ti.contents) > 0 {
 		if !o.Replace {
-			m.say("Database %s on the cluster is not empty (%s). Run --cutover with --replace to replace its contents with the copy.", db, strings.Join(ti.contents, ", "))
+			fix := "Run --cutover with --replace to replace its contents with the copy."
+			if o.Dashboard {
+				fix = "Press Switch again, choose “Replace what is there” and type the database's name."
+			}
+			m.say("Database %s on the cluster is not empty (%s). %s", db, strings.Join(ti.contents, ", "), fix)
 			return ErrBlocked
 		}
 		q := fmt.Sprintf("This deletes everything in database %s on the cluster and puts the copy in its place.\nType %s to go on: ", db, db)
@@ -565,6 +580,13 @@ func Cutover(ctx context.Context, o Options) (*Result, error) {
 	o = m.o
 	db := o.Target.Database
 	m.adm = ls.adm
+	if !o.Locked {
+		release, err := Lock(ctx, o.Target, o.Who)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	switch ls.step {
 	case stepFull:
 	case stepResume:
@@ -607,7 +629,8 @@ func Cutover(ctx context.Context, o Options) (*Result, error) {
 		}
 	}
 	m.say("")
-	m.say("Waiting for the last changes to arrive…")
+	m.phase(PhaseCatchUp)
+	m.say("%s…", PhaseText(PhaseCatchUp))
 	var target string
 	if err := src.QueryRow(ctx, "SELECT pg_current_wal_lsn()::text").Scan(&target); err != nil {
 		return nil, fmt.Errorf("read the source's position: %w", cleanErr(err))
@@ -617,7 +640,8 @@ func Cutover(ctx context.Context, o Options) (*Result, error) {
 	}
 
 	// The source is still: compare it with the copy table by table.
-	m.say("Checking the copy against the source…")
+	m.phase(PhaseVerify)
+	m.say("%s…", PhaseText(PhaseVerify))
 	s, err := inspectSource(ctx, src, ls.state.sourceParams)
 	if err != nil {
 		return nil, err
@@ -680,6 +704,7 @@ func Cutover(ctx context.Context, o Options) (*Result, error) {
 	m.say("  %d %s the source; %s rows.", len(tables), plural(len(tables), "table matches", "tables match"), humanCount(float64(rec.Rows)))
 
 	// Sequences are not carried by logical replication: copy their values.
+	m.phase(PhaseSequences)
 	n, err := copySequences(ctx, src, cp)
 	if err != nil {
 		return nil, err
@@ -730,6 +755,10 @@ func (m *mover) waitCaughtUp(ctx context.Context, src *pgx.Conn, name, target st
 		}
 		if err != nil {
 			return fmt.Errorf("read the subscription's progress on the source: %w", cleanErr(err))
+		}
+		if behind != nil {
+			b := max(0, *behind)
+			m.prog(Progress{BehindBytes: &b})
 		}
 		if done {
 			m.say("  every change has arrived.")

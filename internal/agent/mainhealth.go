@@ -223,7 +223,7 @@ func (a *Agent) healthStep(ctx context.Context) {
 		h.mu.Unlock()
 		if warn {
 			a.log.Warn("disk almost full", "dir", a.node.StateDir, "free_mb", free>>20)
-			a.say("The disk that holds %s is almost full (%s left). Free some space soon: when it is full, this node cannot save writes.", a.node.StateDir, sizeText(free))
+			a.say("The disk that holds %s is almost full (%s left). Free some space soon: when it is full, this computer cannot save writes.", a.node.StateDir, sizeText(free))
 		}
 	}
 
@@ -401,15 +401,15 @@ func handOverBlocked(st cluster.State, self string, mainFor time.Duration) strin
 	}
 	switch {
 	case data < 2:
-		return "There is no other data node to take over; it keeps trying."
+		return "There is no other data computer to take over; it keeps trying."
 	case data == 2 && witnesses == 0:
-		return "This cluster has two data nodes and no witness, so it does not move the main-node role by itself; fix this computer, or move the role with `" + brand.Command + " switch`."
+		return "With two data computers and no witness, the main role does not move by itself; fix this computer, or move the role with `" + brand.Command + " switch`."
 	case !st.StandbyEligible:
-		return "The cluster is running on one copy (this node holds writes the others may lack), so no other node may take over; it keeps trying."
+		return "The database is running on one copy (this computer holds writes the others may lack), so no other computer may take over; it keeps trying."
 	case st.LastServed != self:
-		return "It became the main node only recently and no copy has confirmed holding all its data yet; it keeps trying."
+		return "It became the main computer only recently and no copy has confirmed holding all its data yet; it keeps trying."
 	case mainFor < mainSettle:
-		return "It became the main node only seconds ago; it waits a little before handing over."
+		return "It became the main computer only seconds ago; it waits a little before handing over."
 	}
 	return ""
 }

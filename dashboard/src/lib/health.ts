@@ -2,6 +2,7 @@
 // now, and what should I do?". Pure: everything comes from the arguments,
 // so every scenario is unit-tested (tests/unit/health.test.ts).
 import type { MemberView, Status } from '../api/types';
+import { backupHeadline, backupIssue } from './backups';
 import { ago, duration, lagText, plural } from './format';
 
 export type Tone = 'ok' | 'one-copy' | 'switching' | 'attention' | 'down';
@@ -11,6 +12,15 @@ export const TONE_LABEL: Record<Tone, string> = {
   'one-copy': 'Running on one copy',
   switching: 'Switching over',
   attention: 'Needs attention',
+  down: 'Down',
+};
+
+/** The same, short enough for a phone's header. */
+export const TONE_SHORT: Record<Tone, string> = {
+  ok: 'All good',
+  'one-copy': 'One copy',
+  switching: 'Switching',
+  attention: 'Attention',
   down: 'Down',
 };
 
@@ -38,7 +48,8 @@ export interface NodeSummary {
 }
 
 export interface Protection {
-  kind: 'automatic' | 'manual' | 'stops';
+  /** automatic: another takes over by itself; waits: the database waits for the main computer (two, no witness); stops: one data computer. */
+  kind: 'automatic' | 'waits' | 'stops';
   /** "If one computer stops: another takes over by itself." */
   text: string;
   /** Nudge toward the recommended setup, when not there yet. */
@@ -91,10 +102,11 @@ export function protectionFor(kind: SetupKind, mode: string): Protection {
         recommend: 'Add a second data computer, so there is a copy that can take over.',
       };
     case 'two':
+      // No by-hand takeover is built (D17's forced promote): the database waits.
       return {
-        kind: 'manual',
-        text: `If the main computer stops, you press Switch over on the other one. If the copy stops, ${degradeWords(mode)}.`,
-        recommend: 'Add a witness — any small, always-on computer — and switch-over becomes automatic.',
+        kind: 'waits',
+        text: `If the main computer stops, the database waits until it is back, with every saved write. If the copy stops, ${degradeWords(mode)}.`,
+        recommend: 'Add a witness (any small, always-on computer) and the copy takes over by itself.',
       };
     case 'two_witness':
     case 'three_plus':
@@ -114,7 +126,13 @@ function attentionNote(message: string | undefined): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function nodeSummary(m: MemberView, now: Date, mainDown: boolean): NodeSummary {
+/** The copies that confirm writes, and how many of them each write waits for. */
+interface SyncGroup {
+  names: string[];
+  k: number;
+}
+
+function nodeSummary(m: MemberView, now: Date, mainDown: boolean, group: SyncGroup): NodeSummary {
   const kind: NodeKind = m.role === 'witness' ? 'witness' : m.primary ? 'main' : 'copy';
   const r = m.report;
   const s: NodeSummary = {
@@ -158,7 +176,7 @@ function nodeSummary(m: MemberView, now: Date, mainDown: boolean): NodeSummary {
     case 'rejoining':
       s.condition = 'rejoining';
       s.conditionText = 'Catching up';
-      s.note = 'It was the main node before; it is lining its data up with the new main node.';
+      s.note = 'It was the main computer before; it is lining its data up with the new main computer.';
       return s;
     case 'waiting':
       s.condition = 'waiting';
@@ -181,19 +199,30 @@ function nodeSummary(m: MemberView, now: Date, mainDown: boolean): NodeSummary {
   }
   const rep = m.replication ?? '';
   if (mainDown) {
-    s.conditionText = 'Waiting for the main node';
-    s.note = 'It has the data up to when the main node stopped answering.';
+    s.conditionText = 'Waiting for the main computer';
+    s.note = 'It has the data up to when the main computer stopped answering.';
     return s;
   }
   if (rep.startsWith('streaming')) {
     s.conditionText = 'Following live';
-    s.note = s.inSync ? 'Every write is saved here too before it is confirmed.' : 'Following, but writes do not wait for it.';
+    s.note = !s.inSync ? 'Following, but writes do not wait for it.' : syncNote(group);
     return s;
   }
   s.condition = 'behind';
   s.conditionText = 'Not following';
-  s.note = 'It is running but not receiving changes from the main node.';
+  s.note = 'It is running but not receiving changes from the main computer.';
   return s;
+}
+
+/**
+ * What a copy in the sync set promises: every write, only when each write
+ * waits for all of the group (audit #10: "needs 1 of 2" is not "every write
+ * is saved here").
+ */
+function syncNote(g: SyncGroup): string {
+  if (g.names.length <= Math.max(g.k, 1)) return 'Every write is saved here too before it is confirmed.';
+  const k = g.k <= 1 ? 'one' : String(g.k);
+  return `In the group that confirms writes: each write waits until it is on at least ${k} of ${orNames(g.names)}.`;
 }
 
 function listNames(names: string[]): string {
@@ -209,7 +238,8 @@ function orNames(names: string[]): string {
 export function summarize(st: Status, now: Date = new Date()): HealthSummary {
   const mainMember = st.nodes.find((m) => m.primary);
   const mainDown = !!mainMember && !mainMember.reachable && !mainMember.this;
-  const nodes = st.nodes.map((m) => nodeSummary(m, now, mainDown));
+  const group: SyncGroup = { names: st.nodes.filter((m) => m.in_sync_set && !m.primary).map((m) => m.name), k: st.cluster.sync_k ?? 1 };
+  const nodes = st.nodes.map((m) => nodeSummary(m, now, mainDown, group));
   const data = st.nodes.filter(isData);
   const witnesses = st.nodes.filter((m) => m.role === 'witness');
   const setup = setupKind(data.length, witnesses.length);
@@ -223,8 +253,9 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
   const downNodes = nodes.filter((n) => n.condition === 'down');
   const copies = nodes.filter((n) => n.kind === 'copy');
 
+  let staleSaid = false;
   const result = (tone: Tone, sentence: string): HealthSummary => {
-    if (st.cluster.stale) details.push('This computer cannot reach the others right now, so what you see is the last thing it heard and may be out of date.');
+    if (st.cluster.stale && !staleSaid) details.push('This computer cannot reach the others right now, so what you see is the last thing it heard and may be out of date.');
     if (protection.recommend && tone === 'ok') actions.push({ label: setup === 'two' ? 'Add a witness' : 'Add a computer', to: '/add' });
     return {
       tone,
@@ -244,10 +275,10 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
   const sw = h.switching;
   if (sw) {
     if (sw.kind === 'planned') {
-      return result('switching', `Moving the main node from ${sw.from} to ${sw.to}. Apps are disconnected briefly and reconnect by themselves.`);
+      return result('switching', `Moving the main role from ${sw.from} to ${sw.to}. Apps are disconnected briefly and reconnect by themselves.`);
     }
     if (sw.kind === 'forced') {
-      return result('switching', `Making ${sw.to} the main node, as you asked.`);
+      return result('switching', `Making ${sw.to} the main computer, as you asked.`);
     }
     if (sw.step === 'waiting_lease') {
       const wait = sw.takeover_in_ms != null ? ` in about ${duration(sw.takeover_in_ms)}` : ' shortly';
@@ -263,13 +294,13 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
     const away = downNodes.map((n) => n.name);
     if (away.length) details.push(`Bring back ${orNames(away)} (switch it on, or check its network) and the database starts again by itself.`);
     details.push('Your data is safe: nothing is lost while it is paused.');
-    return result('down', 'Not enough computers can reach each other to agree on a main node, so the database is paused to keep your data safe.');
+    return result('down', 'Not enough computers can reach each other to agree on a main computer, so the database is paused to keep your data safe.');
   }
 
   // 3. No main node at all.
   if (!main && !mainName) {
     details.push('This usually clears by itself. If it does not, check that the computers can reach each other.');
-    return result('down', 'No computer is the main node right now, so the database cannot take reads or writes.');
+    return result('down', 'No computer is the main one right now, so the database cannot take reads or writes.');
   }
 
   // 4. The main node is gone.
@@ -281,14 +312,23 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
     }
     if (setup === 'two' || code === 'two_nodes') {
       const other = survivors[0] ?? 'the other computer';
-      details.push(`With two computers and no witness, ${other} cannot tell whether ${mainName} is really off or just unreachable, so it does not take over by itself.`);
+      // What is shown is this computer's last copy of the state: said once, here.
+      staleSaid = true;
       if (h.promote?.allowed) {
-        details.push(`If ${mainName} is really off or broken, you can make ${other} the main node. Read the warning first: recent writes may be lost.`);
+        details.push(`With two computers and no witness, ${other} cannot tell whether ${mainName} is really off or only cut off, so it does not take over by itself.`);
+        details.push(`If ${mainName} is really off or broken, you can make ${other} the main computer. Read the warning first: recent writes may be lost.`);
         actions.push({ label: 'Switch over', to: '/switch', primary: true });
-      } else if (survivors.length) {
-        details.push(`To make ${other} the main node, open this dashboard on ${other}.`);
+        return result('down', `${mainName}, the main computer, is not responding, so the database is down.`);
       }
-      return result('down', `${mainName}, the main computer, is not responding, so the database is down.`);
+      // No by-hand takeover (audit #1, B1): never a promise of a button,
+      // never "open the control panel there"; what brings it back, and
+      // what prevents it next time.
+      details.push(`Start ${mainName} again: the database comes back by itself, with every saved write.`);
+      details.push(
+        `With two computers and no witness, ${other} cannot tell whether ${mainName} is off or only cut off, so it does not take over by itself. Add a witness (any small, always-on computer) once ${mainName} is back, and next time it does.`,
+      );
+      actions.push({ label: 'Add a computer', to: '/add' });
+      return result('down', `${mainName}, the main computer, is not responding. The database waits until it is back.`);
     }
     if (code === 'no_eligible_copy') {
       details.push(`No copy has all of the latest writes, so CoyoteDB will not promote one: that could lose data. Bring ${mainName} back to continue.`);
@@ -353,7 +393,7 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
     } else if (n.condition === 'needs_reclone') {
       attention.push(`${n.name} was away too long to catch up. It copies all the data again; this starts by itself.`);
     } else if (n.condition === 'behind') {
-      attention.push(`${n.name} is running but not following the main node.`);
+      attention.push(`${n.name} is running but not following the main computer.`);
     } else if (n.condition === 'waiting' && n.note) {
       attention.push(`${n.name}: ${n.note}`);
     }
@@ -363,7 +403,15 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
     return result('attention', attention[0]!);
   }
 
-  // 8. All good.
+  // 8. The database is fine, but its backups are not (audit #10: never
+  // "All good" while saving backups fails).
+  if (st.backup && backupHeadline(st.backup, now).tone === 'attention') {
+    details.push('Your database itself is fine. Check that the place backups go can be reached (a drive plugged in, storage online), or choose another one.');
+    actions.push({ label: 'Fix backups', to: '/backups', primary: true });
+    return result('attention', `Backups need attention: ${backupIssue(st.backup, now)}`);
+  }
+
+  // 9. All good.
   for (const n of nodes) {
     if (n.condition === 'copying') details.push(`${n.name} is copying the data${n.progress != null ? ` (${n.progress}%)` : ''}. It can take over once that is done.`);
     if (n.condition === 'rejoining') details.push(`${n.name} is catching up.`);
@@ -380,8 +428,14 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
         : `Your database is running on ${mainName}, with a copy on ${copies[0]?.name ?? 'the second computer'}.`);
     case 'two_witness':
       return result('ok', `Your data is saved on ${plural(live.length, 'computer', 'computers')}, and ${w?.name ?? 'the witness'} keeps watch. If one stops, the other takes over by itself.`);
-    case 'three_plus':
+    case 'three_plus': {
+      // Each write waits for k copies, so it is on k + 1 computers when confirmed (audit #10).
+      const k = Math.max(st.cluster.sync_k ?? 1, 1);
+      if (k + 1 < live.length) {
+        return result('ok', `Each saved write is on at least ${k + 1} computers; all ${live.length} have it within moments. If one stops, another takes over by itself.`);
+      }
       return result('ok', `Your data is saved on ${plural(live.length, 'computer', 'computers')}. If one stops, another takes over by itself.`);
+    }
   }
 }
 

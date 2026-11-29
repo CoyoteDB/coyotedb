@@ -19,7 +19,7 @@ import (
 const advertiseEnv = brand.EnvPrefix + "ADVERTISE"
 
 // guide is what `coyote` alone prints: the first steps in plain words.
-// When this computer already runs a node in the default folder it says
+// When this computer is already set up in the default folder it says
 // that instead of the first-run steps.
 func guide(w io.Writer) {
 	c := brand.Command
@@ -27,8 +27,8 @@ func guide(w io.Writer) {
 	if d, err := paths.DefaultDataDir(); err == nil {
 		if node, err := pg.NewNode(d); err == nil && isClusterNode(node) {
 			fmt.Fprintf(w, "This computer is already set up (its data is in %s).\n\n", d)
-			fmt.Fprintf(w, "  %s status       see the computers in the cluster and which one is the main node\n", c)
-			fmt.Fprintf(w, "  %s dashboard    open the dashboard in your browser\n", c)
+			fmt.Fprintf(w, "  %s status       see the computers and which one is the main computer\n", c)
+			fmt.Fprintf(w, "  %s dashboard    open the control panel in your browser\n", c)
 			fmt.Fprintf(w, "  %s conninfo     print the connection string for your app\n", c)
 			fmt.Fprintf(w, "  %s invite       get a code to add another computer\n", c)
 			fmt.Fprintf(w, "  %s up           start it again if it is not running\n\n", c)
@@ -38,22 +38,24 @@ func guide(w io.Writer) {
 	}
 	fmt.Fprintf(w, `Start on the first computer:
 
-  %[1]s up        creates your database here and keeps it running
+  %[1]s up        creates your database here; it runs while that window is open
                    (or %[1]s setup: the same, step by step in your web browser)
+  %[1]s service install   keeps it running in the background, also after a restart
 
 Add more computers, so the database keeps running if one stops:
 
   1. On the first computer:  %[1]s invite    prints a code that works once
   2. On the new computer:    %[1]s join      paste the code when it asks
 
-  With three computers (or two and a small "witness": %[1]s witness), any one
-  of them can stop and the others carry on.
+  With three computers (or two and a small witness: %[1]s witness; it holds
+  no data, it only helps the others agree), any one of them can stop and the
+  others carry on.
 
 Connect your app:
 
-  %[1]s conninfo  prints the connection string (any computer of the cluster works)
+  %[1]s conninfo  prints the connection string for your app
 
-Which computers to use: Linux is the recommended system for database nodes.
+Which computers to use: Linux is the recommended system for data computers.
 macOS and Windows work too. A witness can run on anything.
 
 All commands: %[1]s help

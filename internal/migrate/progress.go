@@ -68,6 +68,7 @@ func (p *progress) dumpLine(line string) {
 	defer p.mu.Unlock()
 	p.tables++
 	p.doneSize += p.byName[name] / max(1, int64(countSameName(p.byLabel, name)))
+	p.emit()
 	p.report()
 }
 
@@ -91,6 +92,7 @@ func (p *progress) restoreLine(line string) {
 	if e, isData := p.data[id]; isData {
 		p.tables++
 		p.doneSize += p.byLabel[e.Schema+"."+e.Name]
+		p.emit()
 		p.report()
 		return
 	}
@@ -98,9 +100,15 @@ func (p *progress) restoreLine(line string) {
 	if p.tables >= len(p.data) && p.post > 0 && len(p.data) > 0 {
 		if !p.postSaid {
 			p.postSaid = true
+			p.m.phase(PhaseIndexes)
 			p.m.say("  building indexes and keys…")
 		}
 	}
+}
+
+// emit hands the counts to Options.Progress (p.mu is held).
+func (p *progress) emit() {
+	p.m.prog(Progress{TablesDone: p.tables, TablesTotal: p.ntables, BytesDone: min(p.doneSize, p.total), BytesTotal: p.total})
 }
 
 // report prints a line when the share crosses a 10% step, or 15 s passed.

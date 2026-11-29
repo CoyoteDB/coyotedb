@@ -82,6 +82,7 @@ func (a *Agent) primaryDuties(ctx context.Context, st cluster.State) error {
 	if err := a.ensureAppRole(ctx, st); err != nil {
 		return err
 	}
+	a.ensureReaderRole(ctx, st)
 	a.computeServed(ctx, st.Epoch)
 	a.lastDuties, a.lastDutyIdx = time.Now(), st.AppliedIndex
 	return nil

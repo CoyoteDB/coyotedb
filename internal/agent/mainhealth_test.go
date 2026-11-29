@@ -111,7 +111,7 @@ func TestHandOverBlocked(t *testing.T) {
 		mainFor time.Duration
 		want    string
 	}{
-		"alone":             {healthState(false, "a"), ok, "no other data node"},
+		"alone":             {healthState(false, "a"), ok, "no other data computer"},
 		"two, no witness":   {healthState(false, "a", "b"), ok, "no witness"},
 		"one copy (rule 9)": {func() cluster.State { s := healthState(false, "a", "b", "c"); s.StandbyEligible = false; return s }(), ok, "one copy"},
 		"not served":        {func() cluster.State { s := healthState(false, "a", "b", "c"); s.LastServed = "b"; return s }(), ok, "only recently"},

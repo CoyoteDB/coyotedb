@@ -5,7 +5,7 @@ import type { ActivityEvent } from '../api/types';
 import * as I from '../components/icons';
 import { Busy, Notice, useNow } from '../components/ui';
 import { useStore } from '../lib/store';
-import { eventText } from '../lib/words';
+import { eventText, withoutBlips } from '../lib/words';
 import { store } from '../state';
 
 function SevIcon({ s }: { s: ActivityEvent['severity'] }) {
@@ -47,7 +47,7 @@ export function Activity() {
   const all = useMemo(() => {
     const m = new Map<string, ActivityEvent>();
     for (const e of [...live, ...(events ?? [])]) m.set(e.id, e);
-    return [...m.values()].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    return withoutBlips([...m.values()].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)));
   }, [live, events]);
 
   const loadMore = async () => {
@@ -70,7 +70,7 @@ export function Activity() {
     <>
       <div class="page-head">
         <h1>Activity</h1>
-        <p>What happened to your database and computers, newest first. New events appear here as they happen.</p>
+        <p>What happened to your database and computers, newest first. New events appear here as they happen; blips shorter than 10 seconds are left out.</p>
       </div>
       {err && <Notice kind="bad" title="Could not load the activity"><p>{err}</p></Notice>}
       {!events && !err && <div class="skeleton" style={{ height: '240px' }} aria-label="Loading" />}

@@ -145,7 +145,7 @@ func TestMixedJoinFailoverSwitch(t *testing.T) {
 	syncFull(t, a, b)
 
 	// Planned switches between kinds: allowed (fingerprints match, guards clean).
-	if out := a.mustCLI("switch", "--to", "node-b"); !strings.Contains(out, "node-b is now the main node") {
+	if out := a.mustCLI("switch", "--to", "node-b"); !strings.Contains(out, "node-b is now the main computer") {
 		t.Fatalf("switch to node-b: %s", out)
 	}
 	a.waitOut("Following node-b live.", 3*time.Minute)
@@ -197,7 +197,7 @@ func TestMixedGuardFailsAfterFailover(t *testing.T) {
 	if got := queryInt(t, b.conn(), "SELECT count(*) FROM items"); got != 150 {
 		t.Fatalf("node-b has %d rows, want 150", got)
 	}
-	out := b.waitStatusSays(2*time.Minute, "cannot be shared between kinds of machines", "icudb")
+	out := b.waitStatusSays(2*time.Minute, "cannot be shared between kinds of computers", "icudb")
 	t.Logf("status with the finding:\n%s", out)
 	if out, err := b.cli("switch", "--to", "node-a"); err == nil || !strings.Contains(out, "reports a problem") {
 		t.Fatalf("cross-kind switch with a blocked guard: %v\n%s", err, out)
@@ -389,7 +389,7 @@ func TestMixedJoinRacingFailover(t *testing.T) {
 	c.env = []string{fakeLinux}
 	code := a.invite()
 	c.a = launchCoyoteDBEnv(t, c.env, append(c.args("join", code), "--allow-mixed-os")...)
-	c.waitOut("Joining the cluster", 2*time.Minute)
+	c.waitOut("Joining the database", 2*time.Minute)
 	a.killAgent()
 	waitFor(t, 90*time.Second, "node-b main", func() bool { return b.isPrimary() })
 	joined := false

@@ -42,6 +42,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		guide(stdout)
 		return 0
 	}
+	switch {
+	case args[0] == "help" || isHelpFlag(args[0]):
+		if len(args) > 1 && !isHelpFlag(args[1]) {
+			return printHelp(args[1:], stdout, stderr)
+		}
+		usage(stdout)
+		return 0
+	case args[0] != "dev" && args[0] != pg.WatchdogCommand && wantsHelp(args[1:]):
+		// -h / --help on any command: its own help, exit 0 (audit #9).
+		return printHelp(args, stdout, stderr)
+	}
 	switch args[0] {
 	case "up":
 		return cmdAgent(agent.ModeUp, args[1:], stdout, stderr)
@@ -77,6 +88,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdSettings(args[1:], stdout, stderr)
 	case "backup":
 		return cmdBackup(args[1:], stdout, stderr)
+	case "mcp":
+		return cmdMCP(args[1:], stdout, stderr)
+	case "agent-setup":
+		return cmdAgentSetup(args[1:], stdout, stderr)
+	case "agent-guide":
+		return cmdAgentGuide(args[1:], stdout, stderr)
 	case "dev":
 		return cmdDev(args[1:], stdout, stderr)
 	case "version", "--version", "-v":
@@ -84,85 +101,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case pg.WatchdogCommand:
 		return pg.RunWatchdog(args[1:])
-	case "help", "-h", "--help":
-		usage(stdout)
-		return 0
 	}
-	fmt.Fprintf(stderr, "Unknown command %q.\n\n", args[0])
-	usage(stderr)
-	return 2
-}
-
-func usage(w io.Writer) {
-	fmt.Fprintf(w, `%[1]s runs a PostgreSQL database for you, on one machine or several.
-
-Usage:
-  %[2]s up                 start this node; on a fresh machine, create a new cluster
-  %[2]s setup              the same first run in your web browser: create a cluster or join one
-  %[2]s invite [--ttl 1h]  print a code another machine uses to join
-  %[2]s join               join a cluster: copy the data and follow it live (asks for the code)
-  %[2]s witness            join as a witness: votes, keeps no data (asks for the code)
-  %[2]s status [--json]    who is in the cluster, who is the main node, replication health;
-                           --details: the long form of every problem (causes, evidence, commands)
-  %[2]s explain [CODE]     what a problem code means and how to fix it (works offline)
-  %[2]s leave              take this node out of the cluster
-  %[2]s remove <node>      take another node out of the cluster
-  %[2]s conninfo           print the connection string for applications (with password)
-  %[2]s dashboard          open the web dashboard (a one-time sign-in link, this computer only)
-  %[2]s migrate            copy an existing PostgreSQL database into the cluster (asks for its
-                           connection string; --dry-run checks first, --live for a short stop)
-  %[2]s switch --to <node> make another node the main node (planned, no data lost)
-  %[2]s node set-address <node> HOST:PORT,...
-                           change the addresses other nodes use to reach <node>; checked
-                           first (it must answer as <node>). Run it when status says
-                           address_gone. --local: only on this computer, when the cluster
-                           has no leader; --force: record it although it does not answer
-  %[2]s settings [--json]  show the cluster settings; "settings set key=value ..." changes them
-  %[2]s backup ...         backups: where they go, restore to a moment, check one ("backup help")
-  %[2]s service ...         run this node in the background (install, uninstall, start, stop, status)
-  %[2]s version            print the version
-  %[2]s dev ...            TEMPORARY tools (manual switch, sync set; unstable)
-
-Options for up, join and witness:
-  --data-dir DIR           where this node keeps its data (default: %[3]s)
-  --name NAME              this node's name (default: from the host name)
-  --listen HOST:PORT       cluster port (default %[4]s)
-  --advertise HOST:PORT,.. addresses other nodes use (default: detected at the first start,
-                           Tailscale first, then the local network, and kept; change it
-                           later with "node set-address")
-  --client-port N          port applications connect to (default %[7]d)
-  --pg-port N              Postgres port on 127.0.0.1 (default %[5]d)
-  --control-port N         local control port on 127.0.0.1 (default %[6]d)
-  --foreground             run in this terminal even if the background service is installed
-  --invite-file FILE       (join, witness) read the invite code from FILE ("-" = standard
-                           input); or set %[8]s; else the command asks for it
-  --dashboard-listen HOST:PORT
-                           (containers) let the browser on the container's host reach the
-                           dashboard; publish it as -p 127.0.0.1:PORT:PORT. Off by default
-  --allow-mixed-os         (join) accept a cluster whose data nodes are a different kind of
-                           computer (operating system or processor); still refused unless
-                           this machine stores and compares data exactly like them. In a
-                           mixed cluster text sorts only with the built-in rules, and the
-                           results of decimal maths like corr() may differ in the last
-                           digits after a failover; the stored data itself never changes
-
-Which computers to use: Linux is the recommended system for database nodes.
-macOS and Windows are supported too. A witness can run on anything.
-
-Environment: %[9]s is the same as --advertise. %[10]s is the same as
---dashboard-listen, used only inside a container on its own network (the image sets it).
-
-Run "%[2]s <command> -h" for all options of a command.
-`, brand.Product, brand.Command, defaultDataDirHint(), agent.DefaultListen, pg.DefaultPort, control.DefaultPort, agent.DefaultClientPort, inviteEnv, advertiseEnv, agent.DashboardListenEnv)
+	return unknownCommand(args[0], stderr)
 }
 
 // dataDirFlag adds --data-dir with the OS default.
 func dataDirFlag(fs *flag.FlagSet) *string {
-	return fs.String("data-dir", "", "where this node keeps its data (default: "+defaultDataDirHint()+")")
+	return fs.String("data-dir", "", "the folder this computer keeps its data in (default: "+defaultDataDirHint()+")")
 }
 
 func controlPortFlag(fs *flag.FlagSet) *int {
-	return fs.Int("control-port", 0, fmt.Sprintf("the node's local control port (default: as saved, else %d)", control.DefaultPort))
+	return fs.Int("control-port", 0, fmt.Sprintf("the local control port (default: as saved, else %d)", control.DefaultPort))
 }
 
 func defaultDataDirHint() string {
@@ -200,10 +149,19 @@ func alreadyJoined(dataDir string) bool {
 
 // parseArgs parses flags that may come before or after positional
 // arguments (`join <code> --name b` and `join --name b <code>`).
+//
+// A mistake (an unknown option, a missing value) is said in one line with
+// a suggestion (flagError), never as Go's list of every flag.
 func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
+	out, use := fs.Output(), fs.Usage
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	defer func() { fs.SetOutput(out); fs.Usage = use }()
 	for {
 		if err := fs.Parse(args); err != nil {
+			fs.SetOutput(out)
+			flagError(fs, err)
 			return nil, err
 		}
 		if fs.NArg() == 0 {
@@ -235,12 +193,12 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dataDir := dataDirFlag(fs)
-	name := fs.String("name", "", "this node's name: a-z, 0-9, '-' (default: from the host name; fixed once in a cluster)")
-	listen := fs.String("listen", "", "cluster port to listen on (default: as saved, else "+agent.DefaultListen+")")
-	advertise := fs.String("advertise", "", "comma-separated HOST:PORT addresses other nodes use to reach this one (default: $"+advertiseEnv+", else detected)")
+	name := fs.String("name", "", "this computer's name: a-z, 0-9, '-' (default: from the host name; fixed once it is in a database)")
+	listen := fs.String("listen", "", "the port the computers talk on (default: as saved, else "+agent.DefaultListen+")")
+	advertise := fs.String("advertise", "", "comma-separated HOST:PORT addresses the other computers use to reach this one (default: $"+advertiseEnv+", else detected)")
 	port := fs.Int("pg-port", 0, fmt.Sprintf("port for Postgres on 127.0.0.1 (default: as saved, else %d)", pg.DefaultPort))
 	ctlPort := controlPortFlag(fs)
-	clientPort := fs.Int("client-port", 0, fmt.Sprintf("port applications connect to (data nodes; default: as saved, else %d)", agent.DefaultClientPort))
+	clientPort := fs.Int("client-port", 0, fmt.Sprintf("the port apps connect to (data computers; default: as saved, else %d)", agent.DefaultClientPort))
 	archive := fs.String("pg-archive", "", "use this Postgres .tar.gz instead of downloading (still checksum-verified)")
 	foreground := fs.Bool("foreground", false, "run in this terminal even if the background service is installed")
 	cacheDir := fs.String("pg-cache", "", "where to keep the Postgres program files (default: $"+brand.EnvPrefix+"PG_CACHE or <data-dir>/cache)")
@@ -249,8 +207,8 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 	allowMixed := new(bool)
 	inviteFile := new(string)
 	if mode == agent.ModeJoin {
-		allowMixed = fs.Bool("allow-mixed-os", false, "join although the cluster's data nodes are a different kind of computer (operating system or processor); "+
-			"refused anyway unless this machine stores and compares data exactly like them. Linux is the recommended system for database nodes")
+		allowMixed = fs.Bool("allow-mixed-os", false, "join although the other data computers are a different kind of computer (operating system or processor); "+
+			"refused anyway unless this computer stores and compares data exactly like them. Linux is the recommended system for data computers")
 	}
 	if mode != agent.ModeUp {
 		inviteFile = fs.String("invite-file", "", "read the invite code from this file (\"-\" = standard input) instead of asking for it")
@@ -266,7 +224,7 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 	var code string
 	switch {
 	case mode == agent.ModeUp && len(pos) > 0:
-		fmt.Fprintf(stderr, "Unexpected argument %q. To join an existing cluster, use `%s join` (it asks for the invite code).\n", pos[0], brand.Command)
+		fmt.Fprintf(stderr, "Unexpected %q. To join an existing database, use `%s join` (it asks for the invite code).\n", pos[0], brand.Command)
 		return 2
 	case mode != agent.ModeUp:
 		c, warn, err := readInvite(inviteSource{
@@ -280,7 +238,7 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 			// A folder that already joined needs no code: `join` just
 			// starts it, like `up` (D62; Docker re-creates a container
 			// with the same command line).
-			fmt.Fprintln(stderr, "This machine already joined the cluster; starting it (no invite code needed).")
+			fmt.Fprintln(stderr, "This computer already joined the database; starting it (no invite code needed).")
 		case errors.Is(err, errNoInvite):
 			fmt.Fprintln(stderr, noInviteHelp(cmd))
 			return 2
@@ -294,7 +252,7 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 		code = c
 		// Checked here, before any setup or network use.
 		if _, err := invite.Decode(code); err != nil && code != "" {
-			fmt.Fprintf(stderr, "That invite code does not work: %v. Copy the whole code again from `%s invite`.\n", err, brand.Command)
+			fmt.Fprintln(stderr, agent.InviteCodeProblem(err))
 			return 1
 		}
 	}
@@ -348,6 +306,10 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
+	if msg, ok := alreadyRunning(node, cmd); ok {
+		fmt.Fprintln(stdout, msg)
+		return 0
+	}
 	if err := node.Prepare(); err != nil {
 		fmt.Fprintf(stderr, "Error: could not create the data folder %s: %v\n%s\n", node.StateDir, err, prepareHint(node.StateDir, err))
 		return 1
@@ -386,7 +348,7 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 	var ee *agent.ExitError
 	switch {
 	case err == nil:
-		fmt.Fprintln(stdout, "Stopped.")
+		fmt.Fprintf(stdout, "Stopped. The other computers carry on without this one. Start it again: %s up%s\n", brand.Command, dataDirHint(dirArg(node)))
 		return 0
 	case errors.As(err, &ee):
 		log.Error(cmd+" stopped", "err", err)
@@ -423,13 +385,17 @@ func client(dataDir string, port int) (*control.Client, pg.Node, error) {
 // apiFail prints a control API error in plain words and returns the exit code.
 func apiFail(stderr io.Writer, node pg.Node, err error) int {
 	if errors.Is(err, control.ErrNotRunning) {
-		fmt.Fprintf(stderr, "This node is not running. Start it with `%s up --data-dir %s`.\n", brand.Command, quoteArg(node.StateDir))
+		fmt.Fprintln(stderr, notRunningText(node))
 		return 3
 	}
 	var ae *control.APIError
 	if errors.As(err, &ae) {
 		if ae.Status == http.StatusUnauthorized {
-			fmt.Fprintln(stderr, "The node refused the request: the control token in the data folder does not match (was the folder copied?).")
+			fmt.Fprintln(stderr, "CoyoteDB on this computer refused the request: the control token in the data folder does not match (was the folder copied?). Run the command as the account that started it.")
+			return 1
+		}
+		if ae.Code == "not_set_up" {
+			fmt.Fprintf(stderr, "This computer is not set up yet: finish the setup page first (%s dashboard%s prints a sign-in link).\n", brand.Command, dataDirHint(dirArg(node)))
 			return 1
 		}
 		fmt.Fprintf(stderr, "%s\n", upperFirst(ae.Message))
@@ -439,8 +405,42 @@ func apiFail(stderr io.Writer, node pg.Node, err error) int {
 	return 1
 }
 
+// notRunningText is why a command found nothing to talk to, and the one
+// next step (audit #6): a folder that was never set up must not be told
+// to `up`, which would make a second, separate database there.
+func notRunningText(node pg.Node) string {
+	if !isClusterNode(node) {
+		return fmt.Sprintf("This folder has no database set up: %s\n"+
+			"If your database is in another folder, add --data-dir with that folder. To set up this computer: %s setup", node.StateDir, brand.Command)
+	}
+	return fmt.Sprintf("CoyoteDB is set up in %s but not running. Start it: %s up%s (or %s service start, if you installed the background service).",
+		node.StateDir, brand.Command, dataDirHint(dirArg(node)), brand.Command)
+}
+
+// dirArg is the folder for a --data-dir hint: "" for the default one.
+func dirArg(node pg.Node) string {
+	if d, err := paths.DefaultDataDir(); err == nil {
+		if a, b := filepath.Clean(d), filepath.Clean(node.StateDir); a == b {
+			return ""
+		}
+	}
+	return node.StateDir
+}
+
+// upperFirst starts a sentence with a capital, except when its first word
+// is a name or a setting key (audit B3): those are lowercase identifiers
+// ("node-b", "lease_duration", "owl") and stay as they are. Messages that
+// start with a name are worded to start with a plain word instead; this is
+// the safety net.
 func upperFirst(s string) string {
 	if s == "" {
+		return s
+	}
+	first := s
+	if i := strings.IndexAny(s, " :;,."); i >= 0 {
+		first = s[:i]
+	}
+	if strings.ContainsAny(first, "-_0123456789`\"'") {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
@@ -451,9 +451,14 @@ func cmdInvite(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
-	ttl := fs.Duration("ttl", time.Hour, "how long the code stays valid (it works once)")
+	ttlText := fs.String("ttl", "1h", "how long the code stays valid: 30m, 24h or 7d (it works once)")
 	asJSON := fs.Bool("json", false, "print JSON")
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
+		return 2
+	}
+	ttl, err := parseTTL(*ttlText)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s.\n", upperFirst(err.Error()))
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
@@ -476,15 +481,16 @@ func cmdInvite(args []string, stdout, stderr io.Writer) int {
 		// runs the same image (D68).
 		d := agent.DockerJoinFor("data", "")
 		w := agent.DockerJoinFor("witness", "")
-		fmt.Fprintf(stdout, "\nOn the new machine, start CoyoteDB in Docker with its setup page:\n\n  %s\n\n"+
-			"then `%s` shows a sign-in link: open it in a browser on that machine, choose Join and paste the code.\n"+
-			"A witness (votes, keeps no data) needs no port 5432: %s\n\n"+
-			"Or without the page (replace PASTE-THE-CODE, NAME and ADDRESS, that machine's LAN or Tailscale address):\n\n  %s\n\n"+
+		fmt.Fprintf(stdout, "\nOn the new computer, start CoyoteDB in Docker with its setup page:\n\n  %s\n\n"+
+			"then `%s` shows a sign-in link: open it in a browser on that computer, choose Join and paste the code.\n"+
+			"A witness (it holds no data; it only helps the others agree) needs no port 5432: %s\n\n"+
+			"Or without the page (replace PASTE-THE-CODE, NAME and ADDRESS, that computer's LAN or Tailscale address):\n\n  %s\n\n"+
 			"  witness: %s\n", d.SetupCommand, d.LinkCommand, w.SetupCommand, d.CLICommand, w.CLICommand)
 		return 0
 	}
-	fmt.Fprintf(stdout, "\nOn the new machine run `%s join` (or `%s witness` for a voter without data) and paste the code when it asks.\n", brand.Command, brand.Command)
-	fmt.Fprintln(stdout, "Linux is the recommended system for database nodes; macOS and Windows are supported too.")
+	fmt.Fprintf(stdout, "\nOn the new computer run `%s join` and paste the code when it asks.\n", brand.Command)
+	fmt.Fprintf(stdout, "Or, on a small extra computer, `%s witness`: it holds no data; it only helps the others agree.\n", brand.Command)
+	fmt.Fprintln(stdout, "Linux is the recommended system for data computers; macOS and Windows work too.")
 	return 0
 }
 
@@ -504,7 +510,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 	ctlPort := controlPortFlag(fs)
 	asJSON := fs.Bool("json", false, "print JSON")
 	details := fs.Bool("details", false, "the long form of every problem: what happened, likely causes, evidence, fix commands")
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	node, err := resolveDataDir(*dataDir)
@@ -513,13 +519,13 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	c, err := control.NewClient(node.StateDir, *ctlPort)
-	var st agent.Status
+	var raw json.RawMessage
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err = c.Do(ctx, http.MethodGet, "/status", nil, &st)
+		err = c.Do(ctx, http.MethodGet, "/status", nil, &raw)
 	}
-	if errors.Is(err, control.ErrNotRunning) && !isClusterNode(node) {
+	if errors.Is(err, control.ErrNotRunning) && !isClusterNode(node) && (!*asJSON || node.Initialized()) {
 		return legacyStatus(node, stdout, stderr)
 	}
 	if ae := (*control.APIError)(nil); errors.As(err, &ae) && ae.Code == "not_set_up" {
@@ -528,7 +534,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		if *asJSON {
 			return printJSON(stdout, map[string]any{"running": true, "set_up": false})
 		}
-		fmt.Fprintf(stdout, "Waiting for setup: this computer is not in a cluster yet. Finish the setup page (`%s dashboard` prints a sign-in link).\n", brand.Command)
+		fmt.Fprintf(stdout, "Waiting for setup: this computer is not set up yet. Finish the setup page (`%s dashboard` prints a sign-in link).\n", brand.Command)
 		return 0
 	}
 	if err != nil {
@@ -537,16 +543,46 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 			return 3
 		}
 		if errors.Is(err, control.ErrNotRunning) {
-			fmt.Fprintln(stdout, "Not running.")
+			fmt.Fprintln(stdout, notRunningText(node))
 			return 3
 		}
 		return apiFail(stderr, node, err)
 	}
 	if *asJSON {
+		// Unchanged: the Status fields only, and exit 0 whenever the agent
+		// answers (scripts read the state from the JSON; D76).
+		var st agent.Status
+		if err := json.Unmarshal(raw, &st); err != nil {
+			fmt.Fprintf(stderr, "Error: the answer could not be read: %v\n", err)
+			return 1
+		}
 		return printJSON(stdout, st)
 	}
-	printStatus(stdout, st, *details)
+	var ds agent.DashStatus
+	if err := json.Unmarshal(raw, &ds); err != nil {
+		fmt.Fprintf(stderr, "Error: the answer could not be read: %v\n", err)
+		return 1
+	}
+	v := statusVerdict(ds)
+	printPlainStatus(stdout, ds, v, *details)
+	if *details {
+		fmt.Fprintf(stdout, "\n-- Technical view --\n")
+		printStatus(stdout, dashToStatus(ds), true)
+	}
+	if v.Down() {
+		return 1 // Down (D76): scripts can check it
+	}
 	return 0
+}
+
+// dashToStatus is the Status inside a /v1/status answer.
+func dashToStatus(d agent.DashStatus) agent.Status {
+	s := agent.Status{Self: d.Self, Cluster: d.Cluster.ClusterView, Warnings: d.Warnings, Controller: d.Controller,
+		Health: d.Health.Health, Waiting: d.Waiting, Backup: d.Backup, Problems: d.Problems}
+	for _, n := range d.Nodes {
+		s.Nodes = append(s.Nodes, n.MemberView)
+	}
+	return s
 }
 
 // legacyStatus is the M1 answer for a node that is not in a cluster.
@@ -557,7 +593,11 @@ func legacyStatus(node pg.Node, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if !st.Running {
-		fmt.Fprintln(stdout, "Not running.")
+		if node.Initialized() {
+			fmt.Fprintf(stdout, "The database in %s is not running. Start it: %s up%s\n", node.StateDir, brand.Command, dataDirHint(dirArg(node)))
+		} else {
+			fmt.Fprintln(stdout, notRunningText(node))
+		}
 		return 3
 	}
 	fmt.Fprintf(stdout, "Running: pid %d, 127.0.0.1:%d, state %s.\n", st.PID, st.Port, st.State)
@@ -736,12 +776,33 @@ func cmdLeave(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	yes := fs.Bool("yes", false, "do not ask (for scripts)")
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
 	if err != nil {
 		return apiFail(stderr, node, err)
+	}
+	ms := members(c)
+	name := "this computer"
+	for _, m := range ms {
+		if m.This {
+			name = m.Name
+			if m.Primary {
+				fmt.Fprintf(stderr, "Nothing was done: %s is the main computer. Make another computer the main one first: %s switch --to %s%s, then leave.\n",
+					m.Name, brand.Command, switchTarget(ms), dataDirHint(*dataDir))
+				return 1
+			}
+		}
+	}
+	if !*yes {
+		switch confirmTyped(stdinConsole(stderr), leaveQuestion(name), name, yesCmd("leave", "--yes"+dataDirHint(*dataDir))) {
+		case confirmNoTerminal:
+			return 2
+		case confirmNo:
+			return 1
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -758,17 +819,48 @@ func cmdRemove(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
+	yes := fs.Bool("yes", false, "do not ask (for scripts)")
 	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return 2
 	}
 	if len(pos) != 1 {
-		fmt.Fprintf(stderr, "Usage: %s remove <node name>\n", brand.Command)
+		fmt.Fprintf(stderr, "Which computer? Usage: %s remove NAME (%s status lists them).\n", brand.Command, brand.Command)
 		return 2
 	}
 	c, node, err := client(*dataDir, *ctlPort)
 	if err != nil {
 		return apiFail(stderr, node, err)
+	}
+	ms := members(c)
+	target := agent.MemberView{Name: pos[0]}
+	if ms != nil {
+		m, ok := findByName(ms, pos[0])
+		switch {
+		case !ok:
+			fmt.Fprintf(stderr, "Nothing was done: there is no computer called %q in this database. The computers are: %s.\n", pos[0], names(ms))
+			return 1
+		case m.This:
+			fmt.Fprintf(stderr, "Nothing was done: %s is this computer. To take it out, use %s leave%s.\n", m.Name, brand.Command, dataDirHint(*dataDir))
+			return 1
+		case m.Primary:
+			fmt.Fprintf(stderr, "Nothing was done: %s is the main computer. Make another computer the main one first: %s switch --to %s%s\n",
+				m.Name, brand.Command, switchTarget(ms), dataDirHint(*dataDir))
+			return 1
+		}
+		target = m
+	}
+	if !*yes {
+		q := removeQuestion(target)
+		if ms == nil {
+			q = fmt.Sprintf("Remove %s from this database? Its database stops, and it can come back only with a new invite code into an empty folder.", pos[0])
+		}
+		switch confirmTyped(stdinConsole(stderr), q, target.Name, yesCmd("remove", target.Name, "--yes"+dataDirHint(*dataDir))) {
+		case confirmNoTerminal:
+			return 2
+		case confirmNo:
+			return 1
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
@@ -786,9 +878,9 @@ func cmdConninfo(args []string, stdout, stderr io.Writer) int {
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
 	asJSON := fs.Bool("json", false, "print as JSON")
-	admin := fs.Bool("admin", false, "print the superuser connection string instead: this machine only, straight to the local PostgreSQL (not through the client port)")
+	admin := fs.Bool("admin", false, "print the administrator connection string instead: this computer only, straight to PostgreSQL's own port (not for apps)")
 	newPW := fs.Bool("new-password", false, "give the application role a new random password (the old one stops working within seconds; open sessions stay)")
-	if pos, err := parseArgs(fs, args); err != nil || len(pos) > 0 {
+	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
 	if *admin {
@@ -799,7 +891,7 @@ func cmdConninfo(args []string, stdout, stderr io.Writer) int {
 		}
 		info, err := node.ReadInfo()
 		if err != nil {
-			fmt.Fprintf(stderr, "This node has no database (a witness, or not started yet): %v\n", err)
+			fmt.Fprintf(stderr, "This computer has no database of its own (a witness, or not started yet): %v. Run %s conninfo --admin on a data computer.\n", err, brand.Command)
 			return 1
 		}
 		pw, err := node.Password()
@@ -828,17 +920,24 @@ func cmdConninfo(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, ci)
 	}
 	if ci.Pending {
-		fmt.Fprintf(stderr, "Not ready yet: %s.\n", ci.Note)
+		fmt.Fprintf(stderr, "Not ready yet: %s. Try again in a moment.\n", ci.Note)
 		return 1
 	}
 	fmt.Fprintln(stdout, ci.URL)
-	fmt.Fprintf(stderr, "\nUser %s, database %s, TLS required. Any of the hosts works: each one passes the connection to the main node.\n"+
-		"On another machine, copy %s there and point sslrootcert at it.\n", ci.User, ci.Database, ci.CAFile)
+	fmt.Fprintf(stderr, "\nPut this in your app's settings (for example its .env file). User %s, database %s, TLS required.\n", ci.User, ci.Database)
+	if len(ci.Hosts) > 1 {
+		fmt.Fprintln(stderr, "Any of the computers in it works: each one passes the connection to the main computer, also after a switch-over.")
+	}
+	if _, err := node.ReadInfo(); err != nil {
+		fmt.Fprintln(stderr, "This computer holds no data (a witness): the string points at the data computers.")
+	}
+	fmt.Fprintf(stderr, "If the main computer stops, a new connection waits for the next one instead of failing; keep connect_timeout and tcp_user_timeout as they are.\n"+
+		"For an app on another computer, copy %s there and point sslrootcert at it.\n", ci.CAFile)
 	if ci.CANote != "" {
 		fmt.Fprintf(stderr, "Note: %s\n", ci.CANote)
 	}
 	if *newPW {
-		fmt.Fprintln(stderr, "The password was changed; applications must use the new one.")
+		fmt.Fprintln(stderr, "The password was changed: give your apps the new string above.")
 	}
 	return 0
 }
@@ -869,8 +968,8 @@ cluster, or nothing changes. Run it on any computer of the cluster when
 	fs.SetOutput(stderr)
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
-	force := fs.Bool("force", false, "record the addresses even if none answers from this machine (the node is down)")
-	local := fs.Bool("local", false, "only tell this machine where <node> is, without the cluster (when the cluster has no leader because the computers got new addresses)")
+	force := fs.Bool("force", false, "record the addresses even if none answers from this computer (that computer is off)")
+	local := fs.Bool("local", false, "only tell this computer where NAME is, without the others (when the computers cannot agree because they got new addresses)")
 	asJSON := fs.Bool("json", false, "print as JSON")
 	pos, err := parseArgs(fs, args[1:])
 	if err != nil {
@@ -895,9 +994,9 @@ cluster, or nothing changes. Run it on any computer of the cluster when
 			fmt.Fprintf(stderr, "Not changed [%s]: %s\n", ae.Code, upperFirst(ae.Message))
 			switch ae.Code {
 			case "no_leader", "not_leader":
-				fmt.Fprintf(stderr, "Next: %s node set-address --local %s %s   (on each other computer; no leader needed)\n", brand.Command, pos[0], pos[1])
+				fmt.Fprintf(stderr, "Next: %s node set-address --local %s %s   (on each other computer; it works even when the computers cannot agree)\n", brand.Command, pos[0], pos[1])
 			case "unknown_member":
-				fmt.Fprintf(stderr, "Next: %s status   (lists the node names)\n", brand.Command)
+				fmt.Fprintf(stderr, "Next: %s status   (lists the computers' names)\n", brand.Command)
 			case "bad_request":
 				fmt.Fprintf(stderr, "Next: %s node set-address %s HOST:PORT   (for example 192.168.1.35:7481)\n", brand.Command, pos[0])
 			default:

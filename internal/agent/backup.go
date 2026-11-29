@@ -203,7 +203,7 @@ func (a *Agent) backupStep(ctx context.Context, manual string) bool {
 		if manual == "" {
 			return false
 		}
-		return a.backupWait(errors.New("this node's database is not running yet"), now)
+		return a.backupWait(errors.New("this computer's database is not running yet"), now)
 	}
 	pendingWAL, adoptErr := a.adoptWAL(ctx)
 	kind, ok := a.backupDue(st, bs, cfg, now, manual)
@@ -244,7 +244,7 @@ func (a *Agent) adoptWAL(ctx context.Context) (string, error) {
 	defer cancel()
 	u, err := a.node.AdoptUnarchivedWAL(cctx)
 	if err != nil {
-		return "", fmt.Errorf("cannot check this node's WAL for archiving: %w", err)
+		return "", fmt.Errorf("cannot check this computer's saved changes (WAL) for archiving: %w", err)
 	}
 	if len(u.Adopted) > 0 {
 		a.log.Info("backup: WAL from the clone marked for archiving", "segments", u.Adopted)
@@ -270,7 +270,7 @@ func (a *Agent) archiveLive(ctx context.Context) error {
 	defer cancel()
 	live, err := a.node.ReadArchiveLive(cctx)
 	if err != nil {
-		return fmt.Errorf("cannot ask this node's database about WAL archiving: %w", err)
+		return fmt.Errorf("cannot ask this computer's database about saving changes (WAL archiving): %w", err)
 	}
 	ps, _ := backup.ReadPushState(a.node.StateDir)
 	if err := archiveProblem(live, want, ps); err != nil {
@@ -287,23 +287,23 @@ func (a *Agent) archiveLive(ctx context.Context) error {
 // the setting rendered for it; ps is wal-push's own record.
 func archiveProblem(live pg.ArchiveLive, want pg.ArchiveSettings, ps backup.PushState) error {
 	if want.Command == "" {
-		return errors.New("WAL archiving is not set up for this node (the program that saves changes was not found)")
+		return errors.New("saving changes (WAL archiving) is not set up on this computer (the program that saves them was not found)")
 	}
 	switch {
 	case live.Mode == "always":
 	case live.Mode == "on" && !live.InRecovery:
 	default:
-		return fmt.Errorf("WAL archiving is not active in this node's running database (archive_mode is %q; it takes effect when the database restarts)", live.Mode)
+		return fmt.Errorf("saving changes (WAL archiving) is not active in this computer's running database (archive_mode is %q; it takes effect when the database restarts)", live.Mode)
 	}
 	if live.Library != "" {
-		return fmt.Errorf("this node's database archives WAL with %q, not with this program", live.Library)
+		return fmt.Errorf("this computer's database saves its changes (WAL) with %q, not with CoyoteDB", live.Library)
 	}
 	if live.Command != want.Command {
-		return errors.New("this node's database has not picked up the backup settings yet (its archive command is not ours); it is reloaded within seconds")
+		return errors.New("this computer's database has not picked up the backup settings yet (its archive command is not ours); it is reloaded within seconds")
 	}
 	failing := !live.LastFailedAt.IsZero() && !live.LastFailedAt.Before(live.LastArchivedAt)
 	if failing {
-		msg := fmt.Sprintf("saving changes (WAL) to the backup place is failing on this node (last failure: %s at %s)",
+		msg := fmt.Sprintf("saving changes (WAL) to the backup place is failing on this computer (last failure: %s at %s)",
 			live.LastFailed, live.LastFailedAt.Local().Format(time.DateTime))
 		if ps.LastError != "" && !ps.LastErrorAt.Before(live.LastFailedAt.Add(-time.Minute)) {
 			msg += ": " + ps.LastError

@@ -370,6 +370,7 @@ func (ls *liveSession) resumeCutover(ctx context.Context, rec *checkRecord) (*Re
 			return nil, err
 		}
 	}
+	m.phase(PhaseVerify)
 	m.say("Checking that the copy has not changed since…")
 	cp, err := m.o.Target.connect(ctx, ls.staging)
 	if err != nil {
@@ -428,6 +429,7 @@ func (ls *liveSession) finishSwitch(ctx context.Context, cp *pgx.Conn, rec *chec
 	if err := m.sameMain(ctx, ls.main); err != nil {
 		return nil, err
 	}
+	m.phase(PhaseSwitch)
 	obs, err := readObs(ctx, ls.adm, db)
 	if err != nil {
 		return nil, err
@@ -439,7 +441,11 @@ func (ls *liveSession) finishSwitch(ctx context.Context, cp *pgx.Conn, rec *chec
 		return nil, err
 	}
 	m.say("")
-	m.say("Done. Database %s on the cluster now holds the copy. Point your app at the connection string below and start it.", db)
+	where := "below"
+	if m.o.Dashboard {
+		where = "the page shows"
+	}
+	m.say("Done. Database %s on the cluster now holds the copy. Point your app at the connection string %s and start it.", db, where)
 	return &Result{Database: db, URL: m.o.Target.AppURLFor(db), Tables: len(rec.Tables), Rows: rec.Rows, Sequences: rec.Fixed}, nil
 }
 

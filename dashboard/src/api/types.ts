@@ -47,7 +47,7 @@ export interface VersionInfo {
 
 export type FeatureKey =
   | 'setup' | 'invite_probe' | 'invite_role' | 'invite_cancel' | 'rename' | 'forced_promote'
-  | 'cluster_name' | 'remote_dashboard' | 'app_password' | 'set_address' | 'backups' | 'agents';
+  | 'cluster_name' | 'remote_dashboard' | 'app_password' | 'set_address' | 'backups' | 'migrate' | 'agents';
 
 // ---- setup (§4) ----
 
@@ -472,6 +472,13 @@ export interface Connection {
   /** The application role is not set up yet; `note` says why. */
   pending?: boolean;
   note?: string;
+  /**
+   * The timeouts of the agent's own URL (conninfo.go AppURL, D75):
+   * connect_timeout in seconds (the client port's hold), tcp_user_timeout in
+   * milliseconds. Optional: without them the page uses D75's defaults.
+   */
+  connect_timeout?: number;
+  tcp_user_timeout?: number;
 }
 
 /** POST /v1/app-password: the application role's new credentials. */
@@ -639,15 +646,110 @@ export interface RestorePlan {
   warnings?: string[];
 }
 
-export interface AgentKey {
-  id: string;
-  name: string;
-  access: 'read_only' | 'read_write';
-  created_at: Time;
-  last_used_at?: Time;
+// ---- moving a database in (§13a, D72) ----
+
+export interface MigrateCode {
+  code: string;
+  /** Plain sentence, with what to do. */
+  message: string;
+  /** Set when leaving this extension out (skip_extensions) clears the blocker. */
+  extension?: string;
 }
 
-export interface Agents {
-  mcp: { url: string; transport: string };
-  keys: AgentKey[];
+export interface MigrateCheckRequest {
+  /** The old database's connection string. Holds a password: only ever in a POST body. */
+  source: string;
+  database?: string;
+  skip_extensions?: string[];
+  replace?: boolean;
+}
+
+export interface MigrateCheck {
+  ok: boolean;
+  /** The source could not be looked at (no other fields then). */
+  problem?: MigrateCode;
+  source?: { describe: string; version: string; host?: string; size_bytes: number; tables: number; rows: number; large_objects: number };
+  into?: { database: string; main_node: string; exists: boolean; empty: boolean };
+  summary?: { label: string; text: string }[];
+  left_out?: string[];
+  not_carried?: string[];
+  notes?: string[];
+  blockers?: MigrateCode[];
+  live?: { possible: boolean; here: boolean; main_node: string; blockers: MigrateCode[]; notes?: string[] };
+  recommended?: 'once' | 'live';
+  recommended_why?: string;
+  this_node?: string;
+}
+
+export interface MigrateStartRequest extends MigrateCheckRequest {
+  mode: 'once' | 'live';
+  confirm_database?: string;
+}
+
+export interface MigrateResult {
+  database: string;
+  tables: number;
+  rows: number;
+  sequences: number;
+  not_copied?: string[];
+  left_out?: string[];
+  not_carried?: string[];
+  notes?: string[];
+  /** The sentence for the app's new connection string. */
+  app_step?: string;
+}
+
+export interface MigrateJob {
+  id: string;
+  kind: 'once' | 'live' | 'cutover' | 'cancel';
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  database: string;
+  source?: string;
+  started_at: Time;
+  finished_at?: Time;
+  took_ms?: number;
+  phase?: string;
+  phase_text?: string;
+  tables_done?: number;
+  tables_total?: number;
+  bytes_done?: number;
+  bytes_total?: number;
+  /** Changes still to arrive (a switch's catch_up phase). */
+  behind_bytes?: number | null;
+  lines: string[];
+  error?: { code: string; message: string; next?: string };
+  result?: MigrateResult;
+  left_behind?: string;
+  /** A live start that lost sight of the first copy (main changed) but whose copy runs on. */
+  note?: string;
+  /** Cancel was pressed; the job is stopping and removing what it made. */
+  cancelling?: boolean;
+}
+
+export interface MigrateLive {
+  database: string;
+  state: 'copying' | 'following' | 'stopped' | 'cancel_pending' | 'cutover_pending';
+  here: boolean;
+  main_node: string;
+  source?: string;
+  tables?: number;
+  tables_copied?: number;
+  behind_bytes?: number | null;
+  connected?: boolean;
+  last_heard_ms?: number | null;
+  apply_errors?: number;
+  copy_errors?: number;
+  message?: string;
+  /** What the switch deletes in `database` on the cluster (empty: nothing). */
+  replaces?: string[];
+}
+
+export interface MigrateView {
+  job: MigrateJob | null;
+  live: MigrateLive | null;
+  busy?: { by: string };
+  /** The cluster could not be looked at just now. */
+  live_error?: string;
+  this_node: string;
+  main_node: string;
 }

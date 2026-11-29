@@ -340,12 +340,12 @@ func (a *Agent) cutStreamFor(ctx context.Context, epoch uint64, hold time.Durati
 	}
 	defer unlock()
 	if _, role := a.currentPG(); role != "standby" {
-		return 0, errors.New("this node is not running as a copy (standby)")
+		return 0, errors.New("this computer is not running as a copy (standby)")
 	}
 	if d := a.mixed.getDrift(); d != "" && a.primaryUnlike(a.cn.State()) {
 		// Rule 1 (D37): a drifted copy is never a failover target; an
 		// uncut copy is never chosen (and counts as not reached for rule 2).
-		return 0, errors.New("this copy no longer matches the main node (it changed since it joined); it may not take over")
+		return 0, errors.New("this copy no longer matches the main computer (it changed since it joined); it may not take over")
 	}
 	if epoch == 0 {
 		epoch = a.cn.State().Epoch

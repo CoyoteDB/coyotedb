@@ -31,6 +31,25 @@ the string as an argument (`coyote migrate "postgresql://..."`) also works,
 but then other users of the computer can see it while the command runs, and
 it lands in your shell history; the command says so.
 
+## From the control panel
+
+Open the control panel (`coyote dashboard`), choose **Move a database in**,
+paste the connection string and press **Check**. The page lists what will
+be copied, what is left out and why, and anything to fix first, with the
+fix. Then pick:
+
+- **Copy once (app paused)**: stop your app, copy, point your app at the
+  cluster. Same as `coyote migrate`.
+- **Keep in sync, switch when ready**: your app keeps running on the old
+  database while the cluster follows every change; **Switch** takes
+  seconds. Same as `--live` and `--cutover`. Start it on the main node's
+  computer; the page says which one.
+
+**Cancel** stops a move at any point and removes what it made. Only one
+move runs on a cluster at a time (the page and the command line both say
+who is running one). The connection string's password is kept in memory
+only while the move runs.
+
 ## What it does
 
 1. **Checks first** (also what `--dry-run` prints): the source's PostgreSQL

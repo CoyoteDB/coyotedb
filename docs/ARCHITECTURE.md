@@ -89,6 +89,13 @@ Small, and nothing else:
    the new primary once it is checked.
 7. The old primary, when it returns, is rewound and rejoins as a standby.
 
+**The connection string (D75).** The application URL `coyote conninfo` prints lists every data node's
+client port (this node first) with `target_session_attrs=read-write`,
+`connect_timeout` equal to the client port's hold (3 leases, 30 s by
+default; per host in libpq and pgx) and `tcp_user_timeout=10000` (D75).
+It carries no keepalives keys: pgx forwards unknown keys to the server,
+which would refuse them.
+
 **Main node alive but unreachable (D62).** Renewals travel from the main
 node to the leader, and a follower's command is relayed through any member
 it can dial, so a main node that can dial out but that nobody can dial in
@@ -250,6 +257,10 @@ the node warns under 1 GB free.
   CLI's bearer token or a dashboard session from a one-time sign-in link
   (D36); there is no unauthenticated first-run mode: the setup page
   (`coyote setup`, D50) is behind the same guard and the same sign-in.
+- Roles CoyoteDB makes: `postgres` (superuser), `coyote_repl`,
+  `coyote_rewind`, `coyote_health` (plain TCP from 127.0.0.1 only), and
+  the client roles `app` and `coyote_reader` (TLS through the client port
+  only). `coyote mcp` refuses every `coyote_*` name for new users.
 - Invite codes never need to be on a command line (D50): `join` and
   `witness` read them from a prompt or pipe, `COYOTE_INVITE` (removed from
   the environment before anything is started) or `--invite-file`. A code
@@ -391,6 +402,12 @@ both the CLI's control channel and the web dashboard (embedded from
 - **Cancel an invite** uses the existing "consume join secret" command
   with the marker `cancelled` as the user: no new Raft command, so every
   version of the state machine reads it.
+
+- **Same words in the terminal (D76).** `GET /v1/status` returns `DashStatus`; the CLI computes the verdict from it
+  with `agent.StatusVerdict` (the Go port of the dashboard's `summarize()`),
+  so the terminal and the control panel say the same thing. The ready banner
+  is `agent.readyBanner`. The agent's saved config (`agent.json`) gains
+  `pg_cache`.
 
 ## Mixed operating systems (D29, D37, D48, D49)
 
@@ -614,6 +631,18 @@ Code: `internal/migrate`, `cmd/coyote/migrate.go`. Guide: `MIGRATE.md`.
   copies sequence values (logical replication does not), fixes them past
   column maxima, drops subscription and publication, and swaps as above.
 
+- **From the dashboard (D72):** `internal/agent/migrate_api.go` runs
+  `migrate.Check`, `Run`, `Cutover` and `Cleanup` inside the agent, one job
+  per computer, under the agent's job context. A move holds the cluster's
+  move lock (`migrate.Lock`: a session-level advisory lock on the main
+  node's `postgres` database, application_name naming the holder) for its
+  whole run; `coyote migrate` takes the same lock. The source connection
+  string lives only in the job's memory; job lines, errors and the job's
+  log are scrubbed by `migrate.Redactor`. A live copy is started, switched
+  and cancelled only on the main node's computer (409 `live_not_main`
+  elsewhere); `migrate.FindLive` reads a live copy's state from any
+  computer through the client port.
+
 ## Extensions outside the PostgreSQL build (D53)
 
 Code: `internal/pg/ext.go`; build scripts: `scripts/extensions/`.
@@ -712,6 +741,39 @@ wal-push/fetch, full backup, restore, check), `internal/pg/backup.go`
   with the `coyote up --data-dir …` line (free ports) that starts the copy.
   The setup wizard's backup choice is applied after the cluster is created
   (the D63 default is in force until then).
+
+## Coding agents (M7, D71, D77)
+
+Code: `internal/mcp`, `cmd/coyote/mcp.go`, `cmd/coyote/agentsetup.go`.
+Guide for agents: `coyote agent-guide` (`internal/mcp/guide.md`).
+
+- `coyote mcp` is an MCP server over stdio that a coding tool starts on a
+  computer of the cluster. It talks to the local agent over the control
+  channel (token from the data folder; `/v1/status`, `/v1/conninfo`,
+  `/v1/conninfo/reader`, `POST /v1/backups`) and to the database only
+  through the client port, over TLS with `verify-full`. New connection
+  per call. Tools that only read log in as `coyote_reader` (D77), change
+  tools as the app role.
+- Read-only unless started with `--allow-writes`. Read-only SQL runs in a
+  READ ONLY transaction that has taken its snapshot, one statement, time
+  and size limits, always rolled back: PostgreSQL enforces it. The reader
+  role (member of `pg_read_all_data`, CONNECT everywhere, not a member of
+  `app`, 10 connections, read-only by default) cannot write, make objects
+  or end the app's sessions even outside that transaction. The main
+  computer's agent makes and repairs it on every primary-duties pass; its
+  password is derived from the superuser password like `coyote_health`'s.
+- The only superuser use: `create_app_user` (and `apply_project_plan`)
+  log in on this computer's own PostgreSQL over 127.0.0.1 while the
+  cluster names it the main node, to create a login role (the app role is
+  NOCREATEROLE). Rule 11 and pg_hba unchanged. The password is sent as a
+  SCRAM verifier only.
+- Migrations: one transaction, `SET LOCAL ROLE` to the database's owner
+  when the app role is a member; destructive statements need
+  `confirm_destructive`.
+- The server never writes project files and never logs arguments or
+  results (`logs/mcp.log`: tool, ok, time).
+- `coyote agent-setup` writes only its own entry / marked block in
+  `.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`, `AGENTS.md`.
 
 ## Not in v1
 

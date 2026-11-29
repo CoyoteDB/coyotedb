@@ -37,7 +37,11 @@ type agentFile struct {
 	// router's or a container host's, forwarded in) is not checked.
 	AddrSeenLocal []string `json:"addr_seen_local,omitempty"`
 	ControlPort   int      `json:"control_port,omitempty"`
-	ClientPort    int      `json:"client_port,omitempty"`
+	// PGCache is the --pg-cache folder last given (absolute), reused by a
+	// later start without it, so PostgreSQL is not downloaded again (audit
+	// B10). Saved only after it passed the program-path check.
+	PGCache    string `json:"pg_cache,omitempty"`
+	ClientPort int    `json:"client_port,omitempty"`
 	// TunnelPort is the local forwarder port (127.0.0.1) that is this
 	// node's Postgres upstream; kept stable so primary_conninfo is too.
 	TunnelPort int `json:"tunnel_port,omitempty"`

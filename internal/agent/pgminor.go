@@ -186,7 +186,7 @@ func (a *Agent) minorFollowBlocked(st cluster.State) string {
 	}
 	mine, _ := st.PGVersionOf(me)
 	theirs, _ := st.PGVersionOf(p.Platform)
-	return fmt.Sprintf("This computer runs PostgreSQL %s and the main node %s runs PostgreSQL %s. A copy must run the same or a newer PostgreSQL than the main node, so this one waits, its database stopped, until it is updated: update %s on this computer to the version %s runs.",
+	return fmt.Sprintf("This computer runs PostgreSQL %s and the main computer %s runs PostgreSQL %s. A copy must run the same or a newer PostgreSQL than the main computer, so this one waits, its database stopped, until it is updated: update %s on this computer to the version %s runs.",
 		mine.Short(), p.Name, theirs.Short(), brand.Command, p.Name)
 }
 

@@ -23,6 +23,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"coyotedb.com/coyote/internal/brand"
@@ -257,4 +258,18 @@ func homeLike(p string) bool {
 		}
 	}
 	return false
+}
+
+// CanUseDataDir reports whether `service install` accepts dataDir as the
+// service's data folder on this system: on macOS and Linux a folder inside
+// a home folder is refused (the service user cannot read it). It only
+// answers the question for messages; Install checks again.
+func CanUseDataDir(dataDir string) bool {
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	if abs, err := filepath.Abs(dataDir); err == nil {
+		dataDir = abs
+	}
+	return !homeLike(dataDir)
 }

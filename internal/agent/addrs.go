@@ -83,12 +83,12 @@ func describeAddresses(adv []string, rep *netdetect.Report) []string {
 		if len(adv) == 0 {
 			return nil
 		}
-		return []string{"Other machines will reach this one at " + strings.Join(adv, ", ") + "."}
+		return []string{"Other computers will reach this one at " + strings.Join(adv, ", ") + "."}
 	}
 	var lines []string
 	sug := rep.Suggested()
 	if len(sug) > 0 {
-		l := "Other machines will reach this one at " + sug[0].Label
+		l := "Other computers will reach this one at " + sug[0].Label
 		if len(sug) > 1 {
 			var rest []string
 			for _, a := range sug[1:min(len(sug), maxAdvertise)] {

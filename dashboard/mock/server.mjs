@@ -4,7 +4,7 @@
 // CSRF header + Origin check), Host check, security headers, SSE, and every
 // /v1 endpoint, over switchable scenario presets. No dependencies.
 //
-//   node mock/server.mjs [--port 4330] [--scenario two-healthy] [--no-static] [--m7] [--real-features]
+//   node mock/server.mjs [--port 4330] [--scenario two-healthy] [--no-static] [--real-features]
 //
 // --real-features (or MOCK_REAL_FEATURES=1, or POST /__mock/features
 // {"real": true}) serves exactly the feature set of the real agent today
@@ -20,6 +20,7 @@ import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import * as W from './world.mjs';
 import * as B from './backups.mjs';
+import * as MG from './migrate.mjs';
 import { PROBLEM_CODES } from './problems.mjs';
 
 const args = process.argv.slice(2);
@@ -32,7 +33,6 @@ const PORT = Number(opt('--port', process.env.PORT || 4330));
 // In `npm run dev` the browser talks to Vite (UI_PORT), which proxies /v1 here.
 const UI_PORT = Number(opt('--ui-port', PORT));
 const SERVE_STATIC = !flag('--no-static');
-const M7 = flag('--m7');
 const DIST = join(import.meta.dirname, '..', 'dist');
 const COOKIE = `coyote_session_${PORT}`;
 const quiet = flag('--quiet');
@@ -51,13 +51,12 @@ const REAL_FEATURES = {
   app_password: true,
   set_address: true,
   backups: true,
-  agents: false,
+  migrate: true,
+  agents: true, // the agent kit (D71): the page shows `coyote agent-setup`; /v1/agents* stay 501
 };
 function features() {
   if (realFeatures) return { ...REAL_FEATURES };
-  const all = Object.fromEntries(Object.keys(REAL_FEATURES).map((k) => [k, true]));
-  // Coding agents answer 501 unless --m7, so say so.
-  return { ...all, agents: M7 };
+  return Object.fromEntries(Object.keys(REAL_FEATURES).map((k) => [k, true]));
 }
 const on = (k) => features()[k] === true;
 const notYet = (res, msg, details) => fail(res, 501, 'not_yet_available', msg, details);
@@ -65,6 +64,7 @@ const notYet = (res, msg, details) => fail(res, 501, 'not_yet_available', msg, d
 /** The real agent stores no cluster name yet (API.md §19). */
 function applyFeatures(w) {
   if (realFeatures) w.clusterName = '';
+  w.forcedPromote = on('forced_promote');
 }
 
 let scenarioId = opt('--scenario', process.env.MOCK_SCENARIO || 'two-healthy');
@@ -248,10 +248,12 @@ async function api(req, res, url) {
 
   switch (route) {
     case 'GET /version':
-      return send(res, 200, { product: 'CoyoteDB', version: '0.6.0-mock', commit: 'mock', go_version: 'go1.27.4', os: w.thisPlatform.os, arch: w.thisPlatform.arch, postgres_version: '18.7.0', api: 1, features: features() });
+      return send(res, 200, { product: 'CoyoteDB', version: '0.6.0-mock', commit: 'mock', go_version: 'go1.27.4', os: w.thisPlatform.os, arch: w.thisPlatform.arch, postgres_version: '18.7.0', api: 1, features: features(), ...(w.container ? { container: w.container } : {}) });
     case 'GET /setup':
       return send(res, 200, W.setupView(w));
     case 'GET /addresses':
+      // In a container (D68) its own network is left out and the host's address is asked for.
+      if (w.container) return send(res, 200, { addresses: [], skipped: [{ interface: 'eth0', addr: '172.17.0.2', reason: 'container network' }], warnings: [], default: null, container: { kind: w.container, host_address_needed: true, hidden: 1 } });
       return send(res, 200, {
         addresses: [
           { addr: '100.64.0.44', interface: w.thisPlatform.os === 'darwin' ? 'utun4' : 'tailscale0', class: 'tailscale', label: 'Tailscale (100.64.0.44)', suggested: true },
@@ -302,7 +304,7 @@ async function api(req, res, url) {
     }
   }
 
-  if (!member) return fail(res, 409, 'not_set_up', 'this computer is not in a cluster yet; finish the setup page first (or run `coyote up` / `coyote join`)');
+  if (!member) return fail(res, 409, 'not_set_up', 'this computer is not set up yet; finish the setup page first (or run `coyote up` / `coyote join`)');
 
   if (path === '/conninfo') return fail(res, 403, 'bearer_only', 'this endpoint is for the coyote program on this computer only');
   if (route === 'GET /problem-codes') return send(res, 200, { codes: PROBLEM_CODES });
@@ -331,7 +333,7 @@ async function api(req, res, url) {
   }
   if (path.startsWith('/backups')) {
     if (!on('backups')) return fail(res, 501, 'not_yet_available', 'Backups arrive in a later version.', { milestone: 'M7' });
-    if (!w.backup) return fail(res, 409, 'not_data_node', 'This node holds no data; ask a data node.');
+    if (!w.backup) return fail(res, 409, 'not_data_node', 'This computer is a witness and holds no data; ask a data computer.');
     const b = w.backup;
     try {
       switch (route) {
@@ -364,15 +366,33 @@ async function api(req, res, url) {
     }
     return fail(res, 404, 'not_found', `no route ${method} /v1${path}`);
   }
-  if (path.startsWith('/agents')) {
-    if (!on('agents')) return fail(res, 501, 'not_yet_available', 'Coding agent access arrives in a later version.', { milestone: 'M7' });
-    if (route === 'GET /agents') return send(res, 200, W.sampleAgents());
-    if (route === 'POST /agents/keys') {
-      const b = only(await readBody(req), ['name', 'access']);
-      return send(res, 200, { key: { id: 'k_new', name: b.name, access: b.access, created_at: new Date().toISOString() }, secret: 'cyk_' + randomBytes(18).toString('base64url') });
+  if (path === '/migrate' || path.startsWith('/migrate/')) {
+    if (!on('migrate')) return notYet(res, 'Moving a database in is not available in this version.');
+    if (!w.migrate) return fail(res, 409, 'not_data_node', 'This computer holds no data, so it cannot take a database in. Open the control panel on one of your data computers.');
+    const m = w.migrate;
+    const ev = (kind, sev, props) => W.addEvent(w, kind, sev, props);
+    try {
+      switch (route) {
+        case 'GET /migrate':
+          return send(res, 200, MG.view(m));
+        case 'POST /migrate/check':
+          return send(res, 200, MG.check(w, m, only(await readBody(req), ['source', 'database', 'skip_extensions', 'replace'])));
+        case 'POST /migrate':
+          return send(res, 202, MG.start(w, m, only(await readBody(req), ['source', 'mode', 'database', 'skip_extensions', 'replace', 'confirm_database']), ev));
+        case 'POST /migrate/cutover':
+          return send(res, 202, MG.cutover(m, only(await readBody(req), ['app_stopped', 'database', 'replace', 'confirm_database'])));
+        case 'POST /migrate/cancel':
+          only(await readBody(req), ['database']);
+          return send(res, 202, MG.cancel(m));
+      }
+    } catch (e) {
+      if (e instanceof MG.MigrateError) return fail(res, e.status, e.code, e.message, e.details);
+      throw e;
     }
-    return send(res, 200, { message: 'OK (mock).' });
+    return fail(res, 404, 'not_found', `no route ${method} /v1${path}`);
   }
+  // The key routes of the old plan (API.md §14): 501 like the agent.
+  if (path.startsWith('/agents')) return fail(res, 501, 'not_yet_available', 'Coding agent access arrives in a later version.', { milestone: 'M7' });
 
   switch (route) {
     case 'GET /status':
@@ -399,7 +419,7 @@ async function api(req, res, url) {
       return send(res, 200, await W.startSwitch(w, b.to, 'planned'));
     }
     case 'POST /promote':
-      if (!on('forced_promote')) return notYet(res, 'Making a computer the main node by force is not available yet.');
+      if (!on('forced_promote')) return notYet(res, 'Making a computer the main computer by force is not available yet.');
       return send(res, 200, await W.promote(w, only(await readBody(req), ['confirm', 'accept_data_loss'])));
     case 'GET /settings':
       return send(res, 200, W.settingsView(w));

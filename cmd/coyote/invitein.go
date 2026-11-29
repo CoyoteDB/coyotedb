@@ -57,7 +57,7 @@ func readInvite(s inviteSource) (code, warning string, err error) {
 	case n > 1:
 		return "", "", fmt.Errorf("the invite code was given more than one way (argument, --invite-file, %s); give it one way only", inviteEnv)
 	case len(s.Positional) == 1:
-		return s.Positional[0], fmt.Sprintf("Tip: an invite code typed after `%s %s` can be seen by other users of this computer while the node runs. "+
+		return s.Positional[0], fmt.Sprintf("Tip: an invite code typed after `%s %s` can be seen by other users of this computer while CoyoteDB runs. "+
 			"Next time run `%s %s` without it and paste the code when asked (or use --invite-file FILE or %s).", brand.Command, s.Cmd, brand.Command, s.Cmd, inviteEnv), nil
 	case s.Env != "":
 		return strings.TrimSpace(s.Env), "", nil
@@ -75,7 +75,7 @@ func readInvite(s inviteSource) (code, warning string, err error) {
 		return "", "", errNoInvite
 	}
 	if s.StdinTTY {
-		fmt.Fprint(s.Prompt, "Paste the invite code (from `"+brand.Command+" invite` on a computer already in the cluster) and press Enter: ")
+		fmt.Fprint(s.Prompt, "Paste the invite code (from `"+brand.Command+" invite` on a computer already in the database) and press Enter: ")
 		line, err := bufio.NewReaderSize(s.Stdin, 4096).ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", "", fmt.Errorf("read the invite code: %w", err)
@@ -105,6 +105,6 @@ func readAllInvite(r io.Reader, what string) (string, string, error) {
 
 // noInviteHelp is printed when no code was found.
 func noInviteHelp(cmd string) string {
-	return fmt.Sprintf("No invite code given. On a computer that is already in the cluster run `%s invite`, then here run `%s %s` and paste the code when asked "+
+	return fmt.Sprintf("No invite code given. On a computer that is already in the database run `%s invite`, then here run `%s %s` and paste the code when asked "+
 		"(or use --invite-file FILE, or set %s).", brand.Command, brand.Command, cmd, inviteEnv)
 }
