@@ -100,7 +100,7 @@ for (const theme of THEMES) {
     await expect(page.locator('pre', { hasText: /^\$ coyote agent-setup --allow-writes$/ })).toBeVisible();
     await expect(page.locator('pre', { hasText: /^\$ coyote agent-setup --remove$/ })).toBeVisible();
     await expect(page.getByText('Claude Code', { exact: true })).toBeVisible();
-    for (const tool of ['Antigravity', 'Gemini CLI', 'Grok Build', 'OpenCode', 'VS Code (Copilot)']) await expect(page.getByText(tool, { exact: true })).toBeVisible();
+    for (const tool of ['Antigravity / Gemini CLI', 'Grok Build', 'OpenCode', 'VS Code (Copilot)']) await expect(page.getByText(tool, { exact: true })).toBeVisible();
     await expect(page.getByText(/Another tool\? Run coyote agent-setup --print: it shows the command and arguments/)).toBeVisible();
     await expect(page.getByText(/key/i).filter({ hasText: /API key|Make a key|Revoke/ })).toHaveCount(0);
     await page.waitForLoadState('networkidle');

@@ -29,9 +29,10 @@ holds no data; it only helps the others agree.
 A coding tool starts `coyote mcp` on one of the database's computers (stdio). It
 talks to the CoyoteDB running there. `coyote agent-setup` writes the config
 for Claude Code and VS Code (both `.mcp.json`), Codex (`.codex/config.toml`),
-Cursor (`.cursor/mcp.json`), Antigravity (`.agents/mcp_config.json`), Gemini
-CLI (`.gemini/settings.json`), Grok Build (`.grok/config.toml`), OpenCode
-(`opencode.json`) and a block in `AGENTS.md`
+Cursor (`.cursor/mcp.json`), Antigravity / Gemini CLI as one entry (both
+`.agents/mcp_config.json` for Antigravity CLI `agy` and `.gemini/settings.json`
+for Gemini CLI, since each reads only its own), Grok Build
+(`.grok/config.toml`), OpenCode (`opencode.json`) and a block in `AGENTS.md`
 (and `CLAUDE.md`, `GEMINI.md` where those tools read it); `--remove` takes it
 out again, `--dry-run` shows what it would write, `--print` gives the command
 for any other tool. The person, not the AI, runs it: it decides whether the

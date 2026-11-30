@@ -708,3 +708,78 @@ func TestSetupVSCodeRemoveBoth(t *testing.T) {
 		}
 	}
 }
+
+// D85: Antigravity and Gemini CLI are one entry. Either key writes both MCP
+// files (each tool reads only its own), with agents also GEMINI.md, and a
+// second run changes nothing.
+func TestSetupAntigravityGeminiPair(t *testing.T) {
+	for _, key := range []string{ToolAntigravity, ToolGemini} {
+		dir := t.TempDir()
+		r := rows(t, dir, apply(t, opts(dir, key)))
+		if len(r) != 2 || r[".agents/mcp_config.json"].Tool != ToolAntigravity || r[".gemini/settings.json"].Tool != ToolGemini {
+			t.Fatalf("%s: rows %+v", key, r)
+		}
+		for rel, c := range r {
+			if c.Action != "create" {
+				t.Fatalf("%s: %s %s", key, rel, c.Action)
+			}
+			var cfg struct {
+				MCPServers map[string]map[string]any `json:"mcpServers"`
+			}
+			if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, rel))), &cfg); err != nil {
+				t.Fatalf("%s: %s: %v", key, rel, err)
+			}
+			if e := cfg.MCPServers[ServerName]; e["command"] != "coyote" || len(e) != 2 {
+				t.Fatalf("%s: %s: %v", key, rel, e)
+			}
+		}
+		for _, c := range apply(t, opts(dir, key)) {
+			if c.Action != "unchanged" {
+				t.Fatalf("%s: second run: %s %s", key, c.Path, c.Action)
+			}
+		}
+		// With the instructions: AGENTS.md and GEMINI.md, whichever key.
+		dir = t.TempDir()
+		r = rows(t, dir, apply(t, opts(dir, key, ToolAgents)))
+		if len(r) != 4 || !r["GEMINI.md"].Instr || r["GEMINI.md"].Tool != ToolGemini || !r["AGENTS.md"].Instr {
+			t.Fatalf("%s with agents: rows %+v", key, r)
+		}
+	}
+}
+
+// --remove with either key takes ours out of both files and GEMINI.md;
+// other servers in them stay.
+func TestSetupAntigravityGeminiRemoveBoth(t *testing.T) {
+	for _, key := range []string{ToolAntigravity, ToolGemini} {
+		dir := t.TempDir()
+		apply(t, opts(dir, ToolGemini, ToolAgents))
+		gem := filepath.Join(dir, ".gemini", "settings.json")
+		write(t, gem, `{"theme": "dark", "mcpServers": {"coyotedb": {"command": "coyote", "args": ["mcp"]}}}`)
+		o := opts(dir, key, ToolAgents)
+		o.Remove = true
+		r := rows(t, dir, apply(t, o))
+		if r[".agents/mcp_config.json"].Action != "delete" || r[".gemini/settings.json"].Action != "update" || r["GEMINI.md"].Action != "delete" {
+			t.Fatalf("%s: rows %+v", key, r)
+		}
+		if fileExists(filepath.Join(dir, ".agents")) || fileExists(filepath.Join(dir, "GEMINI.md")) {
+			t.Fatalf("%s: .agents or GEMINI.md left", key)
+		}
+		if g := read(t, gem); strings.Contains(g, ServerName) || !strings.Contains(g, `"theme": "dark"`) {
+			t.Fatalf("%s: settings.json:\n%s", key, g)
+		}
+	}
+}
+
+func TestWithPairs(t *testing.T) {
+	for _, c := range []struct{ in, want []string }{
+		{[]string{ToolGemini}, []string{ToolGemini, ToolAntigravity}},
+		{[]string{ToolClaude, ToolAntigravity, ToolAgents}, []string{ToolClaude, ToolAntigravity, ToolGemini, ToolAgents}},
+		{[]string{ToolGemini, ToolAntigravity}, []string{ToolGemini, ToolAntigravity}},
+		{[]string{ToolCodex}, []string{ToolCodex}},
+		{AllTools, AllTools},
+	} {
+		if got := WithPairs(c.in); strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("WithPairs(%v) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}

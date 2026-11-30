@@ -23,8 +23,8 @@ const (
 	ToolClaude      = "claude"      // Claude Code: <project>/.mcp.json, "mcpServers" (also read by Grok Build and VS Code)
 	ToolCodex       = "codex"       // Codex: <project>/.codex/config.toml, [mcp_servers.NAME] (trusted projects only)
 	ToolCursor      = "cursor"      // Cursor: <project>/.cursor/mcp.json, "mcpServers"
-	ToolAntigravity = "antigravity" // Antigravity: <project>/.agents/mcp_config.json, "mcpServers"
-	ToolGemini      = "gemini"      // Gemini CLI: <project>/.gemini/settings.json, "mcpServers" (trusted folders only)
+	ToolAntigravity = "antigravity" // Antigravity CLI (agy): <project>/.agents/mcp_config.json, "mcpServers"; always with ToolGemini (D85)
+	ToolGemini      = "gemini"      // Gemini CLI: <project>/.gemini/settings.json, "mcpServers" (trusted folders only); always with ToolAntigravity (D85)
 	ToolGrok        = "grok"        // Grok Build: <project>/.grok/config.toml, [mcp_servers.NAME] (trusted folders only)
 	ToolOpenCode    = "opencode"    // OpenCode 2: <project>/opencode.json, "mcp" > "servers", command as a list
 	ToolVSCode      = "vscode"      // VS Code (Copilot): <project>/.mcp.json, the same entry as Claude Code (D84); our old entry in .vscode/mcp.json is taken out
@@ -33,6 +33,35 @@ const (
 
 // AllTools in the order they are written.
 var AllTools = []string{ToolClaude, ToolCodex, ToolCursor, ToolAntigravity, ToolGemini, ToolGrok, ToolOpenCode, ToolVSCode, ToolAgents}
+
+// pairedTools are set up together: choosing one chooses all of its group.
+// Antigravity CLI (agy) is Gemini CLI's successor, but each reads only its
+// own MCP file (.agents/mcp_config.json, .gemini/settings.json; both
+// checked with the real tools), so both files are written, plus GEMINI.md
+// (D85).
+var pairedTools = [][]string{{ToolAntigravity, ToolGemini}}
+
+// WithPairs is tools plus every tool paired with one of them, in the order
+// given; the partner follows the first of its group.
+func WithPairs(tools []string) []string {
+	var out []string
+	add := func(t string) {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	for _, t := range tools {
+		add(t)
+		for _, g := range pairedTools {
+			if slices.Contains(g, t) {
+				for _, p := range g {
+					add(p)
+				}
+			}
+		}
+	}
+	return out
+}
 
 // SetupOptions say what agent-setup writes.
 type SetupOptions struct {
@@ -138,6 +167,7 @@ func PlanSetup(o SetupOptions) ([]Change, error) {
 			return nil, fmt.Errorf("unknown tool %q (known: %s)", t, strings.Join(AllTools, ", "))
 		}
 	}
+	o.Tools = WithPairs(o.Tools)
 	var out []Change
 	for _, t := range AllTools {
 		if !slices.Contains(o.Tools, t) {
@@ -657,7 +687,8 @@ func planTOML(tool, path string, o SetupOptions) (Change, error) {
 // Build, OpenCode and VS Code. Claude Code reads AGENTS.md only when the
 // project has no CLAUDE.md (.claude/CLAUDE.md, CLAUDE.local.md); then it
 // reads only those, so the block goes into that file too. Gemini CLI reads
-// GEMINI.md. One text for all: agentsBlock.
+// GEMINI.md (Antigravity reads it too); it is written whenever the
+// Antigravity / Gemini CLI pair is chosen. One text for all: agentsBlock.
 var claudeFiles = [][]string{{"CLAUDE.md"}, {".claude", "CLAUDE.md"}, {"CLAUDE.local.md"}}
 
 func planInstructions(o SetupOptions) []Change {

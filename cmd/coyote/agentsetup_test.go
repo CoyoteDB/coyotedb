@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"coyotedb.com/coyote/internal/mcp"
 	"coyotedb.com/coyote/internal/netdetect"
 )
 
@@ -54,13 +56,13 @@ func TestAgentSetupNextSteps(t *testing.T) {
 	}
 	msg := out.String()
 	for _, want := range []string{
-		"Created   .agents/mcp_config.json (Antigravity)",
-		"Created   GEMINI.md (Gemini CLI)",
+		"Created   .agents/mcp_config.json (Antigravity / Gemini CLI)",
+		"Created   .gemini/settings.json (Antigravity / Gemini CLI)",
+		"Created   GEMINI.md (Antigravity / Gemini CLI)",
 		"Created   .mcp.json (Claude Code, VS Code)",
 		"Claude Code: start `claude` in this folder",
-		"Gemini CLI: start `gemini` in this folder and trust the folder",
+		"Antigravity / Gemini CLI: run `agy` in this folder and trust it when it asks; `/mcp` shows coyotedb from .agents/mcp_config.json (`agy mcp list` shows only global servers, not this one). Allow the coyotedb tools when it asks. In the Antigravity app, add this folder as a project: a conversation there starts coyotedb (Customizations > MCP Servers lists only global servers). Gemini CLI: run `gemini` in this folder, trust it, and check with `/mcp`.",
 		"Grok Build: start `grok`",
-		"Antigravity: open this folder",
 		"OpenCode: start `opencode`",
 		"VS Code: open this folder and trust it if VS Code asks; Copilot Chat starts coyotedb from .mcp.json by itself",
 		"needs your own GitHub Copilot sign-in",
@@ -72,6 +74,9 @@ func TestAgentSetupNextSteps(t *testing.T) {
 	}
 	if strings.Contains(msg, "Codex:") || strings.Contains(msg, "Unchanged") {
 		t.Errorf("a tool not chosen, or a file not there, is named:\n%s", msg)
+	}
+	if n := strings.Count(msg, "Antigravity / Gemini CLI: run `agy`"); n != 1 {
+		t.Errorf("the Antigravity / Gemini CLI step is there %d times, want once:\n%s", n, msg)
 	}
 	// Unknown tool: the list and the generic way.
 	out.Reset()
@@ -148,5 +153,57 @@ func TestAgentSetupSkipsOneFile(t *testing.T) {
 	msg = out.String()
 	if code != 1 || !strings.Contains(msg, "Deleted   .mcp.json") || !strings.Contains(msg, "could not be read") || !strings.Contains(msg, "delete that entry by hand") || strings.Contains(msg, "Add this") {
 		t.Fatalf("remove: exit %d\n%s", code, msg)
+	}
+}
+
+// D85: a project with .gemini, GEMINI.md, .agents or .agent picks the one
+// Antigravity / Gemini CLI entry, named once; a project with none of them
+// (and no tool program on the PATH) does not.
+func TestDetectAntigravityGemini(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no coding tool program is found
+	for _, marker := range []string{".gemini", "GEMINI.md", ".agents", ".agent"} {
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, marker), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, note := detectTools(dir)
+		if strings.Join(got, ",") != strings.Join([]string{mcp.ToolAntigravity, mcp.ToolGemini, mcp.ToolAgents}, ",") {
+			t.Errorf("%s: %v", marker, got)
+		}
+		if note != "Found: Antigravity / Gemini CLI (choose others with --tools)." {
+			t.Errorf("%s: note %q", marker, note)
+		}
+	}
+	got, _ := detectTools(t.TempDir())
+	if slices.Contains(got, mcp.ToolAntigravity) || slices.Contains(got, mcp.ToolGemini) {
+		t.Errorf("empty project: %v", got)
+	}
+}
+
+// Either key, or an alias, gives the same rows and one next step (removal
+// with either key: TestSetupAntigravityGeminiRemoveBoth in internal/mcp).
+func TestAgentSetupAntigravityGeminiOneEntry(t *testing.T) {
+	t.Setenv(netdetect.TestContainerEnv, "")
+	for _, key := range []string{"gemini", "antigravity", "agy", "gemini-cli"} {
+		dir := t.TempDir()
+		var out, errb bytes.Buffer
+		if code := cmdAgentSetup([]string{"--dir", dir, "--tools", key, "--read-only", "--data-dir", t.TempDir()}, &out, &errb); code != 0 {
+			t.Fatalf("%s: exit %d\n%s%s", key, code, out.String(), errb.String())
+		}
+		msg := out.String()
+		for _, want := range []string{
+			"Created   .agents/mcp_config.json (Antigravity / Gemini CLI)\n",
+			"Created   .gemini/settings.json (Antigravity / Gemini CLI)\n",
+		} {
+			if !strings.Contains(strings.ReplaceAll(msg, `\`, "/"), want) {
+				t.Errorf("%s: lacks %q:\n%s", key, want, msg)
+			}
+		}
+		if n := strings.Count(msg, "  Antigravity / Gemini CLI: run `agy` in this folder"); n != 1 {
+			t.Errorf("%s: next step %d times:\n%s", key, n, msg)
+		}
+		if strings.Contains(msg, "GEMINI.md") || strings.Contains(msg, "AGENTS.md") {
+			t.Errorf("%s: instructions written without agents:\n%s", key, msg)
+		}
 	}
 }

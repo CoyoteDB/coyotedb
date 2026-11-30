@@ -32,18 +32,18 @@ import (
 // and a new computer on the new version can join.
 //
 //	COYOTE_DOCKER_FROM   the release the cluster starts on
-//	                     (default coyotedb/coyote:0.2.0, pulled if missing)
+//	                     (default coyotedb/coyote:0.3.0, pulled if missing)
 //	COYOTE_DOCKER_TO     the new image (default coyote-test/coyote:next),
 //	                     built from the working tree unless
 //	                     COYOTE_DOCKER_BUILD=0
-//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.0-test)
+//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.1-test)
 func TestDockerUpdate(t *testing.T) {
-	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.2.0")
+	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.3.0")
 	if _, err := docker(context.Background(), "image", "inspect", from); err != nil {
 		dockerT(t, 20*time.Minute, "pull", from)
 	}
 	to := env("COYOTE_DOCKER_TO", "coyote-test/coyote:next")
-	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.0-test")
+	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.1-test")
 	buildImage(t, to, "COYOTE_VERSION="+toVersion, "COYOTE_IMAGE="+to)
 	fromV, toV := imageVersion(t, from), imageVersion(t, to)
 	fromPG, toPG := imagePG(t, from), imagePG(t, to)

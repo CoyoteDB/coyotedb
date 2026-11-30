@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.1 (2026-11-30)
+
+Carries PostgreSQL 18.7, the same as 0.3.0. Only `coyote agent-setup` and
+its printed next steps change; nothing in the database or failover code.
+
+**Changed**
+- Antigravity and Gemini CLI are one entry in `coyote agent-setup`: either
+  name sets up both `.agents/mcp_config.json` (Antigravity CLI) and
+  `.gemini/settings.json` (Gemini CLI), since each reads only its own;
+  `--remove` with either takes both out. A project with `.agents`,
+  `.gemini` or `GEMINI.md` picks it by itself.
+- Antigravity was tested for real (Antigravity CLI 1.5.20): from the file
+  `agent-setup` writes, it lists the 12 tools and answers through them.
+  The next step now says to check with `/mcp` inside `agy`.
+- The Antigravity app (2.36) was tested too: with the folder added as a
+  project, a conversation there starts coyotedb and answered through the
+  `status` tool. The next step says so.
+
+**Updating from 0.3.0**
+- Nothing to do beyond the normal update. Project files written by 0.3.0's
+  `agent-setup` keep working.
+
 ## 0.3.0 (2026-11-30)
 
 Carries PostgreSQL 18.7, the same as 0.2.0.

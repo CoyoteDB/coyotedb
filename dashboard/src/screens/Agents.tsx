@@ -3,7 +3,7 @@
 // coding tool starts the server on a computer of this database, which
 // reads its access from the data folder like every coyote command. This
 // page only explains, so it calls no API.
-import type { ComponentChildren } from 'preact';
+import { Fragment, type ComponentChildren } from 'preact';
 import { A, CodeBlock, Notice } from '../components/ui';
 import { hasFeature } from '../lib/features';
 import { useStore } from '../lib/store';
@@ -11,16 +11,20 @@ import { store } from '../state';
 import { Later } from './Backups';
 
 /** The tools `coyote agent-setup` writes for, and where (cmd/coyote/agentsetup.go). */
-const TOOLS: { name: string; file: string; note: string }[] = [
-  { name: 'Claude Code', file: '.mcp.json', note: 'asks you once to allow it' },
-  { name: 'Codex', file: '.codex/config.toml', note: 'read in projects Codex trusts' },
-  { name: 'Cursor', file: '.cursor/mcp.json', note: 'turn it on when Cursor asks' },
-  { name: 'Antigravity', file: '.agents/mcp_config.json', note: '' },
-  { name: 'Gemini CLI', file: '.gemini/settings.json', note: 'read in folders Gemini trusts' },
-  { name: 'Grok Build', file: '.grok/config.toml', note: 'read in folders Grok trusts' },
-  { name: 'OpenCode', file: 'opencode.json', note: 'OpenCode 2 or newer' },
-  { name: 'VS Code (Copilot)', file: '.mcp.json', note: 'the same file as Claude Code; with --tools vscode' },
-  { name: 'Instructions', file: 'AGENTS.md', note: 'also CLAUDE.md or GEMINI.md where those tools read it' },
+const TOOLS: { name: string; files: string[]; note: string }[] = [
+  { name: 'Claude Code', files: ['.mcp.json'], note: 'asks you once to allow it' },
+  { name: 'Codex', files: ['.codex/config.toml'], note: 'read in projects Codex trusts' },
+  { name: 'Cursor', files: ['.cursor/mcp.json'], note: 'turn it on when Cursor asks' },
+  // One entry for two tools (D85): each reads only its own file, so both are written.
+  {
+    name: 'Antigravity / Gemini CLI',
+    files: ['.agents/mcp_config.json', '.gemini/settings.json'],
+    note: 'the first for Antigravity (agy), the second for Gemini CLI; allow the tools when it asks',
+  },
+  { name: 'Grok Build', files: ['.grok/config.toml'], note: 'read in folders Grok trusts' },
+  { name: 'OpenCode', files: ['opencode.json'], note: 'OpenCode 2 or newer' },
+  { name: 'VS Code (Copilot)', files: ['.mcp.json'], note: 'the same file as Claude Code; with --tools vscode' },
+  { name: 'Instructions', files: ['AGENTS.md'], note: 'also CLAUDE.md or GEMINI.md where those tools read it' },
 ];
 
 /** The container name of the Docker commands this program prints (container.go dockerJoin). */
@@ -193,7 +197,12 @@ function Tools() {
           <div>
             <strong>{t.name}</strong>
             <div class="muted small">
-              <code>{t.file}</code>
+              {t.files.map((f, i) => (
+                <Fragment key={f}>
+                  {i > 0 && ' and '}
+                  <code>{f}</code>
+                </Fragment>
+              ))}
               {t.note && ` · ${t.note}`}
             </div>
           </div>

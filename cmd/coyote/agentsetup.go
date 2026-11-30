@@ -17,12 +17,16 @@ import (
 	"coyotedb.com/coyote/internal/netdetect"
 )
 
+// antigravityGemini is one entry for two tools (D85): Gemini CLI's users
+// were moved to Antigravity CLI, and either key sets up both files.
+const antigravityGemini = "Antigravity / Gemini CLI"
+
 var toolNames = map[string]string{
 	mcp.ToolClaude:      "Claude Code",
 	mcp.ToolCodex:       "Codex",
 	mcp.ToolCursor:      "Cursor",
-	mcp.ToolAntigravity: "Antigravity",
-	mcp.ToolGemini:      "Gemini CLI",
+	mcp.ToolAntigravity: antigravityGemini,
+	mcp.ToolGemini:      antigravityGemini,
 	mcp.ToolGrok:        "Grok Build",
 	mcp.ToolOpenCode:    "OpenCode",
 	mcp.ToolVSCode:      "VS Code",
@@ -32,22 +36,25 @@ var toolNames = map[string]string{
 // toolAliases are other names people type for a tool.
 var toolAliases = map[string]string{
 	"agents.md": mcp.ToolAgents, "claude-code": mcp.ToolClaude, "cursor-agent": mcp.ToolCursor,
-	"agy": mcp.ToolAntigravity, "gemini-cli": mcp.ToolGemini, "grok-build": mcp.ToolGrok,
+	"agy": mcp.ToolAntigravity, "antigravity-cli": mcp.ToolAntigravity, "gemini-cli": mcp.ToolGemini, "grok-build": mcp.ToolGrok,
 	"code": mcp.ToolVSCode, "copilot": mcp.ToolVSCode, "vs-code": mcp.ToolVSCode,
 }
 
 // toolNext is the one thing the person does in each tool after the files
-// are written: what each tool asked for when it was tried.
+// are written: what each tool asked for when it was tried. Tools that share
+// a line (the Antigravity / Gemini CLI pair) print it once.
 var toolNext = map[string]string{
 	mcp.ToolClaude:      "Claude Code: start `claude` in this folder; it asks once whether to use the coyotedb server from .mcp.json: answer yes. Check: `claude mcp list`.",
 	mcp.ToolCodex:       "Codex: start `codex` in this folder and trust the project when it asks (Codex reads .codex/config.toml only in trusted projects). Check: `codex mcp list`.",
 	mcp.ToolCursor:      "Cursor: open this folder in Cursor and turn on coyotedb when Cursor asks (in the terminal: `cursor-agent mcp enable coyotedb`).",
-	mcp.ToolAntigravity: "Antigravity: open this folder in Antigravity; the agent's MCP list (`/mcp`) shows coyotedb from .agents/mcp_config.json.",
-	mcp.ToolGemini:      "Gemini CLI: start `gemini` in this folder and trust the folder when it asks (it starts MCP servers only in trusted folders). Check: `gemini mcp list`.",
+	mcp.ToolAntigravity: antigravityGeminiNext,
+	mcp.ToolGemini:      antigravityGeminiNext,
 	mcp.ToolGrok:        "Grok Build: start `grok` in this folder and trust the folder when it asks. Check: `grok --trust mcp doctor coyotedb`.",
 	mcp.ToolOpenCode:    "OpenCode: start `opencode` in this folder (OpenCode 2 or newer); the coyotedb tools are there.",
 	mcp.ToolVSCode:      "VS Code: open this folder and trust it if VS Code asks; Copilot Chat starts coyotedb from .mcp.json by itself. Check: Command Palette > \"MCP: List Servers\". Chatting needs your own GitHub Copilot sign-in (or a model of your own).",
 }
+
+const antigravityGeminiNext = "Antigravity / Gemini CLI: run `agy` in this folder and trust it when it asks; `/mcp` shows coyotedb from .agents/mcp_config.json (`agy mcp list` shows only global servers, not this one). Allow the coyotedb tools when it asks. In the Antigravity app, add this folder as a project: a conversation there starts coyotedb (Customizations > MCP Servers lists only global servers). Gemini CLI: run `gemini` in this folder, trust it, and check with `/mcp`."
 
 // cmdAgentSetup is `coyote agent-setup`: it writes the MCP config of the
 // coding tools into a project folder, so they start `coyote mcp`. Only
@@ -267,8 +274,10 @@ func cmdAgentSetup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, pathNote)
 	}
 	fmt.Fprintln(stdout, "\nNext, in each coding tool (restart it if it is open):")
+	var said []string
 	for _, t := range written {
-		if n := toolNext[t]; n != "" {
+		if n := toolNext[t]; n != "" && !slices.Contains(said, n) {
+			said = append(said, n)
 			fmt.Fprintln(stdout, "  "+n)
 		}
 	}
@@ -359,11 +368,10 @@ func detectTools(project string) ([]string, string) {
 	if has(".cursor", ".cursorrules") || onPath("cursor", "cursor-agent") {
 		out = append(out, mcp.ToolCursor)
 	}
-	if has(".agents", ".agent") || onPath("agy", "antigravity") {
-		out = append(out, mcp.ToolAntigravity)
-	}
-	if has(".gemini", "GEMINI.md") || onPath("gemini") {
-		out = append(out, mcp.ToolGemini)
+	// Antigravity and Gemini CLI are one entry (D85): either one's folder,
+	// file or program picks both.
+	if has(".agents", ".agent", ".gemini", "GEMINI.md") || onPath("agy", "antigravity", "gemini") {
+		out = append(out, mcp.ToolAntigravity, mcp.ToolGemini)
 	}
 	if has(".grok") || onPath("grok") {
 		out = append(out, mcp.ToolGrok)
@@ -378,7 +386,9 @@ func detectTools(project string) ([]string, string) {
 	} else {
 		var names []string
 		for _, t := range out {
-			names = append(names, toolNames[t])
+			if !slices.Contains(names, toolNames[t]) {
+				names = append(names, toolNames[t])
+			}
 		}
 		note = "Found: " + strings.Join(names, ", ") + " (choose others with --tools)."
 	}
@@ -447,14 +457,16 @@ func agentSetupUsage() string {
   claude       Claude Code    .mcp.json                (also read by VS Code and Grok Build)
   codex        Codex          .codex/config.toml       (read in projects Codex trusts)
   cursor       Cursor         .cursor/mcp.json
-  antigravity  Antigravity    .agents/mcp_config.json
-  gemini       Gemini CLI     .gemini/settings.json    (read in folders Gemini trusts), GEMINI.md
+  antigravity  Antigravity / Gemini CLI: one entry, and either name writes both files:
+  gemini                      .agents/mcp_config.json  (read by Antigravity CLI, agy)
+                              .gemini/settings.json    (read by Gemini CLI, in folders it trusts)
+                              and, with agents, GEMINI.md (read by both)
   grok         Grok Build     .grok/config.toml        (read in folders Grok trusts)
   opencode     OpenCode 2     opencode.json
   vscode       VS Code        .mcp.json                (the same file as claude; an old
                               coyotedb entry in .vscode/mcp.json is taken out)
-  agents       instructions   AGENTS.md (and CLAUDE.md when the project has one): how to
-                              use the database
+  agents       instructions   AGENTS.md (and CLAUDE.md when the project has one, GEMINI.md
+                              for Antigravity / Gemini CLI): how to use the database
 Only %[1]s's own entry or marked block is written; the rest of each file is
 kept. No password or connection string goes into these files. Without --tools
 it sets up the tools it finds, plus AGENTS.md. The tools only read unless you
