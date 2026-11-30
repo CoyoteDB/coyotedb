@@ -188,7 +188,8 @@ function Protection({ summary }: { summary: HealthSummary }) {
           <p class="ink2" style={{ marginBottom: 0 }}>{p.text}</p>
           {p.recommend && (
             <p style={{ marginTop: '10px', marginBottom: 0 }}>
-              <strong>Recommended:</strong> {p.recommend} <A href="/add">Add a computer →</A>
+              <strong>Recommended:</strong> {p.recommend}{' '}
+              {summary.setup === 'two' ? <A href="/add?role=witness">Add a witness →</A> : <A href="/add?role=data">Add a computer →</A>}
             </p>
           )}
         </div>

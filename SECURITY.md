@@ -4,10 +4,10 @@
 
 | Version | Security fixes |
 |---|---|
-| The newest 0.2.x release | Yes |
-| Older releases (0.1.x, older 0.2.x) | No: update to the newest 0.2.x release |
+| The newest 0.3.x release | Yes |
+| Older releases (0.1.x, 0.2.x, older 0.3.x) | No: update to the newest 0.3.x release |
 
-Fixes are made as a new patch release (0.2.1, 0.2.2, ...), not as changes
+Fixes are made as a new patch release (0.3.1, 0.3.2, ...), not as changes
 to an old one. `CHANGELOG.md` lists every release, the PostgreSQL version
 it carries, and what it fixes.
 

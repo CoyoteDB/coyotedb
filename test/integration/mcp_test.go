@@ -268,6 +268,29 @@ func TestMCPAgentKit(t *testing.T) {
 			t.Fatalf("schema lacks %q:\n%s", want, joined)
 		}
 	}
+	// A table PostgreSQL has not counted yet (no ANALYZE, autovacuum off
+	// for it): no approx_rows (a 0 reads as empty to an AI; seen with
+	// Claude Code), but a note that says how to count; after ANALYZE the estimate.
+	mustExec(t, appConn, "CREATE TABLE fresh (id int) WITH (autovacuum_enabled = false)")
+	mustExec(t, appConn, "INSERT INTO fresh SELECT generate_series(1, 5)")
+	var counted struct {
+		Tables []struct {
+			Rows *int64 `json:"approx_rows"`
+			Note string `json:"approx_rows_note"`
+		} `json:"tables"`
+	}
+	mcpOK(t, ro, "inspect_schema", map[string]any{"table": "fresh"}, &counted)
+	if len(counted.Tables) != 1 || counted.Tables[0].Rows != nil || !strings.Contains(counted.Tables[0].Note, "count(*)") {
+		t.Fatalf("uncounted table: %+v", counted)
+	}
+	mustExec(t, appConn, "ANALYZE fresh")
+	counted.Tables = nil
+	mcpOK(t, ro, "inspect_schema", map[string]any{"table": "fresh"}, &counted)
+	if len(counted.Tables) != 1 || counted.Tables[0].Rows == nil || *counted.Tables[0].Rows != 5 || counted.Tables[0].Note != "" {
+		t.Fatalf("counted table: %+v", counted)
+	}
+	mustExec(t, appConn, "DROP TABLE fresh")
+
 	text := mcpOK(t, ro, "list_databases", nil, nil)
 	if !strings.Contains(text, `"name": "app"`) {
 		t.Fatalf("list_databases: %s", text)

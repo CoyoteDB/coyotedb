@@ -230,6 +230,23 @@ function listNames(names: string[]): string {
   return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 }
 
+/** The main computer and copies in the sync set do not answer; a takeover waits for those copies (rule 2). */
+function waitingForSentence(mainName: string, copies: string[], answering: boolean): string {
+  if (copies.length === 1) {
+    return `${mainName}, the main computer, is not responding, and ${copies[0]}, a copy that may have the newest saved writes, ${answering ? 'is not ready to take over either' : 'is not responding either'}.`;
+  }
+  return `${mainName}, the main computer, is not responding, and ${listNames(copies)}, copies that may have the newest saved writes, ${answering ? 'are not all ready to take over either' : 'are not responding either'}.`;
+}
+
+/** Either the main computer back, or every one of those copies (a takeover compares all of them). */
+function waitingForNext(mainName: string, copies: string[], answering: boolean): string {
+  const after = '; the database starts again by itself, with every saved write.';
+  const them = copies.length === 1 ? copies[0]! : copies.length === 2 ? `both ${listNames(copies)}` : `all of ${listNames(copies)}`;
+  if (answering) return `Start ${mainName} again, or get ${them} running as ${copies.length === 1 ? 'a copy' : 'copies'} again (the problems below say what is wrong)${after}`;
+  if (copies.length === 1) return `Start ${mainName} or ${them} again (or check their network)${after}`;
+  return `Start ${mainName} again, or ${them} (or check their network)${after}`;
+}
+
 function orNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
   return names.slice(0, -1).join(', ') + ' or ' + names[names.length - 1];
@@ -256,7 +273,11 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
   let staleSaid = false;
   const result = (tone: Tone, sentence: string): HealthSummary => {
     if (st.cluster.stale && !staleSaid) details.push('This computer cannot reach the others right now, so what you see is the last thing it heard and may be out of date.');
-    if (protection.recommend && tone === 'ok') actions.push({ label: setup === 'two' ? 'Add a witness' : 'Add a computer', to: '/add' });
+    // The path to "stays up by itself" (easy add): one computer → a second one; two → a witness.
+    if (protection.recommend && tone === 'ok') {
+      if (setup === 'two') actions.push({ label: 'Add a witness (2 minutes)', to: '/add?role=witness' });
+      else actions.push({ label: 'Add a second computer', to: '/add?role=data' });
+    }
     return {
       tone,
       label: TONE_LABEL[tone],
@@ -331,8 +352,21 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
       return result('down', `${mainName}, the main computer, is not responding. The database waits until it is back.`);
     }
     if (code === 'no_eligible_copy') {
-      details.push(`No copy has all of the latest writes, so CoyoteDB will not promote one: that could lose data. Bring ${mainName} back to continue.`);
-      return result('down', `${mainName}, the main computer, is not responding, and no copy is safe to take over.`);
+      // The same words as `coyote status` (internal/agent/verdict.go).
+      const waiting = h.failover_waiting_for ?? [];
+      if (waiting.length) {
+        const answering = data.some((m) => waiting.includes(m.name) && (m.this || m.reachable));
+        details.push(waitingForNext(mainName, waiting, answering));
+        details.push('Each saved write is on at least one copy, and only comparing all of them shows which one has the newest, so no copy is made the main computer until they answer: that could lose saved writes.');
+        return result('down', waitingForSentence(mainName, waiting, answering));
+      }
+      if (!st.cluster.standby_eligible) {
+        details.push(`Start ${mainName} again: the copies may be missing writes saved while it ran on one copy, so none is made the main computer (that could lose data).`);
+        return result('down', `${mainName}, the main computer, is not responding, and no copy is safe to take over.`);
+      }
+      details.push(`Start ${mainName} again, or check its network.`);
+      if (h.failover) details.push(h.failover);
+      return result('down', `${mainName}, the main computer, is not responding, and no copy can take over safely right now.`);
     }
     if (code === 'no_quorum') {
       details.push(`Bring back ${mainName} or another computer so a majority can agree.`);
@@ -375,6 +409,8 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
 
   // 7. Something else needs a look.
   const attention: string[] = [];
+  const away = nodes.filter((n) => n.condition === 'down' && n.kind !== 'witness').map((n) => n.name);
+  let awaySaid = false;
   const troubled = nodes.filter((n) => n.condition === 'attention');
   for (const n of troubled) {
     attention.push(n.kind === 'main' ? `${n.name}, the main computer, needs attention.` : `${n.name} needs attention.`);
@@ -388,8 +424,15 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
           : `The witness ${n.name} is not responding.`,
       );
     } else if (n.condition === 'down') {
+      // Every copy that does not answer, in one sentence (finding P3).
+      if (awaySaid) continue;
+      awaySaid = true;
       const left = data.filter((m) => m.reachable).length;
-      attention.push(`${n.name} is not responding. Your data is still on ${plural(left, 'computer', 'computers')}.`);
+      attention.push(
+        away.length > 1
+          ? `${listNames(away)} are not responding. Your data is still on ${plural(left, 'computer', 'computers')}.`
+          : `${n.name} is not responding. Your data is still on ${plural(left, 'computer', 'computers')}.`,
+      );
     } else if (n.condition === 'needs_reclone') {
       attention.push(`${n.name} was away too long to catch up. It copies all the data again; this starts by itself.`);
     } else if (n.condition === 'behind') {
@@ -421,8 +464,10 @@ export function summarize(st: Status, now: Date = new Date()): HealthSummary {
   switch (setup) {
     case 'one':
     case 'one_witness':
+      details.push(`If ${mainName} stops, the database stops until it is back.`);
       return result('ok', `Your database is running on ${mainName}. Its data is on this one computer, with no copy yet.`);
     case 'two':
+      details.push(`If ${mainName}, the main computer, stops, the database waits until it is back. Add a witness and the copy takes over by itself.`);
       return result('ok', h.writes_wait
         ? `Your data is saved on 2 computers. Every write reaches both before it is confirmed.`
         : `Your database is running on ${mainName}, with a copy on ${copies[0]?.name ?? 'the second computer'}.`);

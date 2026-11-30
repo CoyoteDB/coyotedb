@@ -698,12 +698,13 @@ status` prints the same (`--details` for the long form).
 | `one_copy` | bool | exists | Running on one data node… |
 | `one_copy_since` | time, optional | exists | …since. |
 | `failover` | string, optional | exists | Server sentence: why the main node is not being replaced. |
-| `failover_code` | string | *new* | Machine form of `failover`: `""`, `"two_nodes"` (no witness: manual only), `"no_quorum"`, `"no_eligible_copy"` (no copy is safe to promote: running on one copy, or behind), `"waiting_lease"` (main stopped answering; waiting out its lease before taking over), `"strict_waiting"` (strict mode, writes wait for the copy). |
+| `failover_code` | string | *new* | Machine form of `failover`: `""`, `"two_nodes"` (no witness: manual only), `"no_quorum"`, `"no_eligible_copy"` (no copy is safe to promote: a copy that may have the newest writes does not answer, running on one copy, or behind), `"waiting_lease"` (main stopped answering; waiting out its lease before taking over), `"strict_waiting"` (strict mode, writes wait for the copy). |
 | `writes_blocked` | bool | *new* | Commits are waiting for a copy that is not there (`controller.view.writes_waiting`). |
 | `writes_blocked_since` | time, optional | *new* | |
 | `degrade_in_ms` | int, optional | *new* | In `degrade_after` mode while blocked: ms until the main node carries on alone. |
 | `switching` | Switching \| null | *new* | A switch-over or failover in progress (below). |
 | `promote` | Promote | *new* | Whether a forced promote of **this** node is offered (§10). |
+| `failover_waiting_for` | string[], optional | *new* (D83) | With `failover_code` `no_eligible_copy` only: names of the copies in the sync set the takeover waits for (rule 2: one of them may have the newest saved writes, and they do not answer as running copies). Absent for the code's other causes and from a leader of an older version. |
 
 **`health.switching`** — new
 
@@ -861,8 +862,15 @@ Response 200 (exists: `code`, `expires`):
 | `role` | *new* | |
 | `command` | *new* | The exact line to run on the other computer. |
 | `platform` | *new* | What a data node must match (rule 1), or null before the first data node exists. |
+| `paste` | *new (feature `invite_paste`)* | One line to paste on the new computer per kind of computer, the code always through a pipe (`echo CODE \| coyote witness`), never as a command's argument (D50). Fields: `service` (Linux; round 3: labelled Linux only, a Mac uses `docker_desktop` or `window`: `sudo coyote service install && echo CODE \| sudo coyote ROLE`), `window` (Mac, Windows or Linux, no administrator rights, in Terminal, PowerShell or cmd; runs in that window only: `echo CODE \| coyote ROLE`). `windows` (the Windows service line, `coyote service install; echo CODE \| coyote ROLE`) was removed in round 3b: it was never run for real, and a Windows computer gets `docker_desktop` or `window`. Removing it breaks no reader: the control panel is served by the agent it talks to (and its sign-in does not survive the agent's restart, so a page open across an upgrade reloads the new panel), and `coyote invite` prints what its own agent sends, `docker` (Docker on Linux: `docker run -d --name NAME --restart unless-stopped --stop-timeout 120 --network host -v VOLUME:/data IMAGE setup; echo CODE \| docker exec -i NAME coyote ROLE`), `docker_desktop` (round 2: Docker Desktop, in the Mac Terminal or in PowerShell on Windows, not cmd: `docker run -d --name NAME --hostname "$(hostname)" --restart unless-stopped --stop-timeout 120 -p 7481:7481 [--shm-size 256m -p 5432:5432 -p 127.0.0.1:7480:7480] -v VOLUME:/data IMAGE setup; echo CODE \| docker exec -i NAME coyote ROLE`; no address: the database finds the one it sees, `seen_as` below; round 3: the shell fills in `$(hostname)`, so the member is named after the computer, sanitized as for a native join, and a name another member has is refused with `duplicate_name`), `docker_name` (`coyote-witness` or `coyote`). ROLE is `join` or `witness`. Absent on agents before this feature. |
 
 Errors (exists): 400 `bad_request` (ttl), 409/503 when there is no leader.
+*New (D83)*: 409 `data_full` for `role` `"data"` when the database already
+has the most data computers it supports (9); `error` is the plain sentence
+to show ("This database already has 9 computers with data, the most it
+supports; a witness can still be added …"). Witness invites are not
+limited. A join beyond the limit is refused the same way (setup error code
+`data_full`; the invite stays unused).
 
 ### `GET /v1/invites` — new
 
@@ -1662,7 +1670,8 @@ route: it shows `coyote agent-setup` (or, when `GET /v1/version` has
   "go_version": "go1.27.4", "os": "linux", "arch": "amd64", "postgres_version": "18.7.0", "api": 1,
   "features": { "setup": true, "invite_probe": true, "invite_role": false, "invite_cancel": true, "rename": false,
                 "forced_promote": false, "cluster_name": false, "remote_dashboard": false,
-                "app_password": true, "set_address": true, "backups": true, "migrate": true, "agents": true } }
+                "app_password": true, "set_address": true, "backups": true, "migrate": true, "agents": true,
+                "invite_paste": true, "setup_handover": true } }
 ```
 
 `version` is `"dev"` for local builds. `api` is this document's version.
@@ -1670,6 +1679,11 @@ route: it shows `coyote agent-setup` (or, when `GET /v1/version` has
 `features` (*new field*, M6): which parts of this document the agent really
 serves; the dashboard hides a control whose feature is `false` (its route
 answers 501 `not_yet_available`). A missing key means `false`.
+`invite_paste` (2026-11-29): `POST /v1/invites` answers with `paste`.
+`setup_handover`: `coyote join` / `coyote witness` with a code hand it to a
+program that waits for its setup page on the same folder (POST
+`/v1/setup/join` with the command line's token) and follow it, instead of
+saying "Nothing to do".
 
 ---
 
@@ -1745,7 +1759,7 @@ as `[code]`, explained offline by `coyote explain CODE`, listed by
 | `writes_waiting` | status | Writes wait for a copy that is not connected. (`failover_code` `strict_waiting` in strict mode.) | Bring a copy back. |
 | `one_copy` | status | Writes are saved on the main node only. | Bring the copy back. |
 | `waiting_lease` | status | The main node stopped renewing; another takes over once its lease has surely run out. | Nothing; then bring the old one back. |
-| `no_eligible_copy` | status | Main gone, no copy is safe to take over. | Bring the old main node back. |
+| `no_eligible_copy` | status | Main gone, no copy is safe to take over (`failover_waiting_for` names the copies it waits for, if that is why). | Bring the old main node back, or every copy named. |
 | `two_nodes` | status | Main gone, two data nodes and no witness: nobody takes over by itself. | Bring it back; add a witness. |
 | `needs_attention` | status | A node stopped and cannot fix it by itself. | Follow its message. |
 | `node_waiting` | status | A node waits for something. | Usually nothing. |
@@ -1808,6 +1822,14 @@ safety rule.
   Join takes an extra optional `allow_mixed_os` (bool). Extra `error.code`
   values: `wrong_cluster`, `port_in_use`, `unfinished_join` (a join started
   earlier did not finish; join again with the same code, or reset),
+  `joiner_unreachable` (2026-11-29: the database could not reach this
+  computer at the address it gave; nothing was changed, the code still
+  works; `error.details.advertised` lists the addresses tried, empty when
+  the computer gave none: in a container with only the container's own
+  addresses the join announces none and the database looks for it at the
+  address it sees it at; when it answers there, the agent joins again
+  with that address by itself and the `contact` step's `detail` says
+  "Using ADDRESS: the address your database sees this computer at."),
   `failed`; cluster codes as in §17 (e.g. `mixed_os_off`). `error.error`
   is the plain message the command line prints. Reset (`failed` only) also
   forgets an unfinished join. `GET /v1/stream` before membership sends only

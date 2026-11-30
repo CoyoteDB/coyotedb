@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,6 +26,9 @@ func TestAgentSetupInContainer(t *testing.T) {
 		"codex mcp add coyotedb -- docker exec -i coyote coyote mcp\n",
 		"the arguments exec -i coyote coyote mcp\n",
 		"docker exec -i coyote coyote mcp --allow-writes",
+		"gemini mcp add coyotedb docker -- exec -i coyote coyote mcp\n",
+		"grok mcp add --scope project coyotedb -- docker exec -i coyote coyote mcp\n",
+		"opencode mcp add coyotedb -- docker exec -i coyote coyote mcp\n",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message lacks %q:\n%s", want, msg)
@@ -35,5 +39,114 @@ func TestAgentSetupInContainer(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("stdout: %s", out.String())
+	}
+}
+
+// Each tool chosen gets its one next step; the generic line is always
+// there; nothing outside the project folder is written.
+func TestAgentSetupNextSteps(t *testing.T) {
+	t.Setenv(netdetect.TestContainerEnv, "")
+	dir := t.TempDir()
+	var out, errb bytes.Buffer
+	args := []string{"--dir", dir, "--tools", "claude,gemini,grok,agy,opencode,copilot,agents", "--read-only", "--data-dir", t.TempDir()}
+	if code := cmdAgentSetup(args, &out, &errb); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+	msg := out.String()
+	for _, want := range []string{
+		"Created   .agents/mcp_config.json (Antigravity)",
+		"Created   GEMINI.md (Gemini CLI)",
+		"Created   .mcp.json (Claude Code, VS Code)",
+		"Claude Code: start `claude` in this folder",
+		"Gemini CLI: start `gemini` in this folder and trust the folder",
+		"Grok Build: start `grok`",
+		"Antigravity: open this folder",
+		"OpenCode: start `opencode`",
+		"VS Code: open this folder and trust it if VS Code asks; Copilot Chat starts coyotedb from .mcp.json by itself",
+		"needs your own GitHub Copilot sign-in",
+		"agent-setup --print",
+	} {
+		if !strings.Contains(strings.ReplaceAll(msg, `\`, "/"), want) {
+			t.Errorf("output lacks %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "Codex:") || strings.Contains(msg, "Unchanged") {
+		t.Errorf("a tool not chosen, or a file not there, is named:\n%s", msg)
+	}
+	// Unknown tool: the list and the generic way.
+	out.Reset()
+	errb.Reset()
+	if code := cmdAgentSetup([]string{"--dir", dir, "--tools", "windsurf"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "antigravity") || !strings.Contains(errb.String(), "--print") {
+		t.Fatalf("unknown tool: %d %s", code, errb.String())
+	}
+}
+
+// --print writes nothing and gives the command, the arguments and JSON.
+func TestAgentSetupPrint(t *testing.T) {
+	t.Setenv(netdetect.TestContainerEnv, "")
+	dir := t.TempDir()
+	data := filepath.Join(t.TempDir(), "my data")
+	var out, errb bytes.Buffer
+	if code := cmdAgentSetup([]string{"--dir", dir, "--print", "--allow-writes", "--data-dir", data}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	msg := out.String()
+	for _, want := range []string{"name         coyotedb", "arguments    mcp --data-dir ", "--allow-writes", `"mcpServers":{"coyotedb":{"command":`, `"args":["mcp","--data-dir",`, "environment  none"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("lacks %q:\n%s", want, msg)
+		}
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatal("--print wrote files")
+	}
+	// In a container: the docker exec form.
+	t.Setenv(netdetect.TestContainerEnv, "docker")
+	out.Reset()
+	if code := cmdAgentSetup([]string{"--print"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "command      docker\n") || !strings.Contains(out.String(), "arguments    exec -i coyote coyote mcp\n") {
+		t.Fatalf("container print: %d\n%s", code, out.String())
+	}
+}
+
+// A file that cannot be changed: the others are written, a Skipped line
+// says why and what to do, the exit code is 1, and that tool gets no next
+// step. The same on --remove.
+func TestAgentSetupSkipsOneFile(t *testing.T) {
+	t.Setenv(netdetect.TestContainerEnv, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "opencode.jsonc"), []byte("{ // mine\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := cmdAgentSetup([]string{"--dir", dir, "--tools", "claude,opencode,agents", "--read-only", "--data-dir", t.TempDir()}, &out, &errb)
+	msg := out.String()
+	if code != 1 {
+		t.Fatalf("exit %d, want 1\n%s%s", code, msg, errb.String())
+	}
+	for _, want := range []string{"Created   .mcp.json (Claude Code)", "Created   AGENTS.md", "Skipped   opencode.jsonc (OpenCode): it is not plain JSON", "Add this under", "1 file was left alone", "fix it and run", "Claude Code: start `claude`"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("lacks %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "OpenCode: start") {
+		t.Errorf("next step for a skipped tool:\n%s", msg)
+	}
+	// Auto-detected: the same (opencode.jsonc makes OpenCode found).
+	out.Reset()
+	if code := cmdAgentSetup([]string{"--dir", dir, "--read-only", "--data-dir", t.TempDir()}, &out, &errb); code != 1 || !strings.Contains(out.String(), "Skipped   opencode.jsonc") {
+		t.Fatalf("detected: exit %d\n%s", code, out.String())
+	}
+	// Remove: ours goes from the others; removal words for the skipped one.
+	// (The test binary is not named coyote, so the entries it wrote are not
+	// ours: write them as an installed coyote would.)
+	ours := `{"mcpServers": {"coyotedb": {"type": "stdio", "command": "coyote", "args": ["mcp"]}}}`
+	_ = os.Remove(filepath.Join(dir, ".agents", "mcp_config.json"))
+	if err := os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(ours), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	code = cmdAgentSetup([]string{"--dir", dir, "--remove"}, &out, &errb)
+	msg = out.String()
+	if code != 1 || !strings.Contains(msg, "Deleted   .mcp.json") || !strings.Contains(msg, "could not be read") || !strings.Contains(msg, "delete that entry by hand") || strings.Contains(msg, "Add this") {
+		t.Fatalf("remove: exit %d\n%s", code, msg)
 	}
 }

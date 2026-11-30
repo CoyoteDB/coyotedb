@@ -181,7 +181,11 @@ func (a *Agent) apiRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.log.Info("member removed", "member", m.Name)
-	control.WriteJSON(w, http.StatusOK, map[string]string{"message": fmt.Sprintf("Removed %s. Its database stops and it can no longer connect. To bring it back, give it a new invite code and an empty data folder.", m.Name)})
+	what := "Its database stops and it can no longer connect."
+	if m.Role == cluster.RoleWitness {
+		what = "It stops and can no longer connect (a witness holds no data)."
+	}
+	control.WriteJSON(w, http.StatusOK, map[string]string{"message": fmt.Sprintf("Removed %s. %s To bring it back, give it a new invite code and an empty data folder.", m.Name, what)})
 }
 
 // removeMember takes member id out of the cluster; remove is the last step

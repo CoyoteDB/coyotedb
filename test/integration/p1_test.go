@@ -137,8 +137,12 @@ func TestP1SameTimelineDivergence(t *testing.T) {
 
 	// A healthy copy: equal bytes whenever the check can tell.
 	next := 4000
+	// One connection for the whole wait: conn() opens a new one each call
+	// and keeps it until the test ends, which ran n2 out of connections
+	// when the verdict took more than about 100 polls (seen on a Linux host, 2026-11-30).
+	bc := b.conn()
 	waitFor(t, 30*time.Second, "a known verdict on the re-cloned copy", func() bool {
-		insertRange(t, b.conn(), next, next, "healthy-")
+		insertRange(t, bc, next, next, "healthy-")
 		next++
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

@@ -218,9 +218,9 @@ var problemCodes = []CodeInfo{
 	{
 		Code: codeNoEligibleCopy, Severity: sevProblem, Where: "status",
 		Title:    "No copy is safe to take over",
-		Meaning:  "The main computer is gone, and no copy is known to have every confirmed write, so none takes over (that could lose confirmed writes).",
-		Causes:   []string{"The database was running on one copy when the main computer stopped.", "The copies were behind."},
-		Fix:      "Bring the old main computer back; it takes over again with all its data.",
+		Meaning:  "The main computer is gone, and no copy is known to have every confirmed write, so none takes over (that could lose confirmed writes). Each confirmed write is on at least one copy, and only comparing all the copies shows which one: so while a copy that may have the newest writes does not answer, none takes over.",
+		Causes:   []string{"A copy stopped or was cut off at the same time as the main computer (the status names it).", "The database was running on one copy when the main computer stopped.", "The copies were behind."},
+		Fix:      "Bring the old main computer back (it carries on with all its data), or bring back every copy the status names: then the copy with the newest writes takes over by itself, with every confirmed write.",
 		Commands: []string{brand.Command + " status --details"},
 	},
 	{

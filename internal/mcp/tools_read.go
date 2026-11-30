@@ -351,7 +351,8 @@ type tableOut struct {
 	Schema      string      `json:"schema"`
 	Name        string      `json:"name"`
 	Kind        string      `json:"kind"`
-	RowEstimate int64       `json:"approx_rows"`
+	RowEstimate *int64      `json:"approx_rows,omitempty"` // nil: not counted yet, or a view
+	RowsNote    string      `json:"approx_rows_note,omitempty"`
 	Comment     string      `json:"comment,omitempty"`
 	Columns     []columnOut `json:"columns"`
 	Indexes     []string    `json:"indexes,omitempty"`
@@ -380,7 +381,7 @@ func (s *server) inspectSchema(ctx context.Context, in inspectIn) (*mcp.CallTool
 	defer closeConn(ctx, conn)
 	out := schemaOut{Database: conn.Config().Database, Tables: []tableOut{}, Extensions: []string{}}
 	err = readOnlyTx(ctx, conn, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT c.oid, n.nspname, c.relname, c.relkind::text, greatest(c.reltuples, 0)::bigint,
+		rows, err := tx.Query(ctx, `SELECT c.oid, n.nspname, c.relname, c.relkind::text, CASE WHEN c.relkind IN ('r', 'm', 'f') AND c.reltuples >= 0 THEN c.reltuples::bigint END,
 				coalesce(obj_description(c.oid, 'pg_class'), ''),
 				CASE WHEN c.relkind IN ('v', 'm') THEN coalesce(pg_get_viewdef(c.oid, true), '') ELSE '' END
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -402,6 +403,11 @@ func (s *server) inspectSchema(ctx context.Context, in inspectIn) (*mcp.CallTool
 			if len(out.Tables) == limit {
 				out.Truncated = true
 				continue
+			}
+			// PostgreSQL has not counted a new table's rows until VACUUM or
+			// ANALYZE: say so instead of 0, which reads as empty.
+			if t.RowEstimate == nil && t.Kind != "v" {
+				t.RowsNote = "not counted yet: use run_readonly_sql with SELECT count(*)"
 			}
 			t.Kind = map[string]string{"r": "table", "p": "partitioned table", "v": "view", "m": "materialized view", "f": "foreign table"}[t.Kind]
 			t.ViewDef = shorten(t.ViewDef, 2000)

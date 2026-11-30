@@ -42,7 +42,8 @@ services:
   # One-shot helper: asks node1 for one invite code per joining node (each
   # code works once) and leaves them in the "invites" volume. It shares
   # node1's network and data folder, because `coyote invite` talks to the
-  # node over its local-only control port.
+  # node over its local-only control port. `--code-only` prints just the
+  # code; it goes into a file, never onto a command line.
   invites:
     image: ${COYOTE_IMAGE:-coyotedb/coyote:local}
     network_mode: "service:node1"
@@ -56,7 +57,9 @@ services:
         set -e
         for n in node2 node3 witness; do
           [ -s /invites/$$n ] && continue
-          until coyote invite --ttl 24h | grep '^coyote-' > /invites/$$n.tmp; do sleep 2; done
+          role=
+          [ "$$n" = witness ] && role=--witness
+          until coyote invite --ttl 24h --code-only $$role > /invites/$$n.tmp && [ -s /invites/$$n.tmp ]; do sleep 2; done
           mv /invites/$$n.tmp /invites/$$n
         done
     volumes:

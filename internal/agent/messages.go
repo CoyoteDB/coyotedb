@@ -8,6 +8,7 @@ import (
 	"coyotedb.com/coyote/internal/brand"
 	"coyotedb.com/coyote/internal/cluster"
 	"coyotedb.com/coyote/internal/invite"
+	"coyotedb.com/coyote/internal/netdetect"
 	"coyotedb.com/coyote/internal/pki"
 )
 
@@ -40,6 +41,15 @@ func friendlyJoinError(err error) string {
 		return fmt.Sprintf("This computer cannot hold a copy of the data: %s. "+
 			"Copies need database programs that store and compare data exactly like the other data computers'. "+
 			"It can still help as a witness (it holds no data; it only helps the others agree): `%s witness` with an invite code.", clusterDetail(err), brand.Command)
+	case errors.Is(err, cluster.ErrJoinerUnreachable):
+		d := clusterDetail(err)
+		if i := strings.Index(d, "; it answers at "); i >= 0 {
+			d = d[:i]
+		}
+		return joinerUnreachableText(strings.TrimPrefix(d, "it tried "))
+	case errors.Is(err, cluster.ErrDataFull):
+		return fmt.Sprintf("%s. Nothing was changed, and the invite code still works for a witness (it holds no data; it only helps the others agree): run `%s witness` with it.",
+			clusterDetail(err), brand.Command)
 	case errors.Is(err, cluster.ErrDuplicateName):
 		return "Another computer in the database already has this name. Choose a different one with --name."
 	case errors.Is(err, pki.ErrFingerprint):
@@ -51,6 +61,29 @@ func friendlyJoinError(err error) string {
 	}
 	return fmt.Sprintf("Could not reach the database. Is the computer that made the invite code running and reachable from here? "+
 		"Progress is saved: run the same command again to continue. (%v)", err)
+}
+
+// containerNotFoundText: a join from inside a container that announced no
+// address (only the container's own, D51), and the database could not
+// reach it at the address it sees it at either. port is the cluster port.
+func containerNotFoundText(port string) string {
+	return fmt.Sprintf("The database could not reach this computer. Inside this container it has only the container's own address, and the database could not reach it at the address it sees this computer at either. "+
+		"Publish the cluster port with the same number on both sides (docker run -p %[1]s:%[1]s ...), or give the address other computers use with --advertise HOST:%[1]s. "+
+		"Nothing was changed and the invite code still works; then run the same command again.", port)
+}
+
+// joinerUnreachableText: the database could not open a connection to the
+// address this computer announced (cluster.ErrJoinerUnreachable), so it
+// was not let in. addrs is the address list the leader tried.
+func joinerUnreachableText(addrs string) string {
+	port := firstPort(strings.Split(addrs, ", "))
+	where := "that this computer's firewall lets port " + port + " in"
+	if _, ok := netdetect.Container(); ok {
+		where = "that the container publishes port " + port + " (-p " + port + ":" + port + ", or --network host on Linux)"
+	}
+	return fmt.Sprintf("The database could not reach this computer at %s, so it did not let it join. Nothing was changed and the invite code still works. "+
+		"Check that this is this computer's address (another one: --advertise ADDRESS:%s), %s, and that both computers are on the same network or Tailscale; then run the same command again.",
+		addrs, port, where)
 }
 
 // InviteCodeProblem is a bad invite code in one sentence with its next
@@ -75,7 +108,7 @@ func InviteCodeProblem(err error) string {
 func clusterDetail(err error) string {
 	var ce *cluster.Error
 	if errors.As(err, &ce) {
-		for _, s := range []*cluster.Error{cluster.ErrJoinerTooOld, cluster.ErrMixedOff, cluster.ErrMixedBlocked, cluster.ErrMixedNotReady, cluster.ErrPlatformMismatch} {
+		for _, s := range []*cluster.Error{cluster.ErrJoinerTooOld, cluster.ErrMixedOff, cluster.ErrMixedBlocked, cluster.ErrMixedNotReady, cluster.ErrPlatformMismatch, cluster.ErrJoinerUnreachable} {
 			if d, ok := strings.CutPrefix(ce.Msg, s.Msg+": "); ok {
 				return trimDot(d)
 			}

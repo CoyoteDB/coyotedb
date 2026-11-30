@@ -48,6 +48,12 @@ export function explainError(e: ApiErrorBody, addrs: string[] = []): string {
       const port = tried.map((a) => /:(\d+)$/.exec(a)?.[1]).find(Boolean) ?? '7481';
       return `None of your database’s computers answered${tried.length ? ` (tried ${tried.join(', ')})` : ''}. Check that the computer that made the code is running, that both computers are on the same network (or Tailscale), and that its firewall lets port ${port} in. Then try again.`;
     }
+    case 'joiner_unreachable': {
+      // Your database tried to reach this computer at the address it announced (easy add).
+      const at = (e.details as { advertised?: string[] } | undefined)?.advertised ?? [];
+      const port = at.map((a) => /:(\d+)$/.exec(a)?.[1]).find(Boolean) ?? '7481';
+      return `Your database could not reach this computer${at.length ? ` at ${at.join(', ')}` : ''}, so it did not let it join. Nothing changed and the invite code still works. Check that this is this computer’s address (Try again goes back to the address step), that this computer’s firewall lets port ${port} in, and that both computers are on the same network or Tailscale. Then try again.`;
+    }
     case 'mixed_os_off':
       return 'This computer is a different kind (system or processor) than your database’s data computers, and mixing kinds is off. You can ask your database to check this computer and let it in only if it stores data exactly like the others, or join as a witness, which holds no data.';
     case 'mixed_os_blocked':
@@ -58,6 +64,17 @@ export function explainError(e: ApiErrorBody, addrs: string[] = []): string {
       return d?.cluster && d.this
         ? `Your database’s data computers run ${platformLabel(d.cluster)}, and this one runs ${platformLabel(d.this)}. PostgreSQL’s files only work between identical systems. This computer can join as a witness instead, which holds no data.`
         : 'This computer cannot hold a copy of the data: its database programs store or compare data differently from your database’s data computers. It can still join as a witness, which holds no data.';
+    case 'data_full': {
+      // The agent's sentence names the count (D83); the invite was not used up.
+      const have = /already has (\d+) computers with data/.exec(e.error)?.[1];
+      const most = /supports at most (\d+)/.exec(e.error)?.[1];
+      const full = !have
+        ? 'This database already has the most computers with data it supports.'
+        : most
+          ? `This database already has ${have} computers with data, and it supports at most ${most}.`
+          : `This database already has ${have} computers with data, the most it supports.`;
+      return `${full} Nothing changed, and the invite code still works for a witness, which holds no data and only helps the others agree.`;
+    }
     case 'joiner_too_old':
       return 'This computer runs an older version of CoyoteDB than your database. Update CoyoteDB on this computer, then try again.';
     case 'wrong_role':
@@ -83,7 +100,7 @@ export function explainError(e: ApiErrorBody, addrs: string[] = []): string {
 export function failActions(code: string, op: 'create' | 'join', role: Role): FailAction[] {
   if (op !== 'join' || role !== 'data') return [];
   if (code === 'mixed_os_off') return ['mixed', 'witness'];
-  if (code === 'platform_mismatch') return ['witness'];
+  if (code === 'platform_mismatch' || code === 'data_full') return ['witness'];
   return [];
 }
 

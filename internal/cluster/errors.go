@@ -11,6 +11,10 @@ import (
 type Error struct {
 	Code string
 	Msg  string
+	// SeenAs, on ErrJoinerUnreachable only: an address at which the
+	// leader reached the joiner itself (its key proven) although the
+	// joiner did not announce it: the address the database sees it at.
+	SeenAs string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -54,6 +58,16 @@ var (
 	ErrLeaseRenewed        = newErr("lease_renewed", "the primary renewed its lease")
 	ErrRemoved             = newErr("removed", "this node is no longer a cluster member (the others refuse its certificate)")
 	ErrStorage             = newErr("storage_failed", "this node's disk refused a write that Raft needs; Raft on this node stopped")
+	// ErrJoinerUnreachable: the leader could not reach the joiner at any
+	// address it announced, so it was not admitted; the invite code is not
+	// used up (join_reach.go). A joiner of an older version treats it like
+	// any other refusal (it stops and prints the message).
+	ErrJoinerUnreachable = newErr("joiner_unreachable", "no computer in the database could reach this one")
+	// ErrDataFull: the cluster already has Config.MaxDataMembers data
+	// members, so the leader refuses another data joiner before anything
+	// is written; the invite code is not used up (a witness may still
+	// join with it). A joiner of an older version prints the message.
+	ErrDataFull = newErr("data_full", "this database already has the most computers with data it supports")
 )
 
 var sentinels = func() map[string]*Error {
@@ -65,6 +79,7 @@ var sentinels = func() map[string]*Error {
 		ErrInSyncSet, ErrInvalid, ErrUnknownCommand, ErrHalted, ErrNotLeader, ErrNoLeader,
 		ErrNotConfirmed, ErrLastVoter, ErrLeaseRenewed, ErrRemoved,
 		ErrMixedOff, ErrMixedNotReady, ErrMixedBlocked, ErrJoinerTooOld, ErrStorage, ErrRemoving,
+		ErrJoinerUnreachable, ErrDataFull,
 	} {
 		m[e.Code] = e
 	}
@@ -78,8 +93,9 @@ func errorf(sentinel *Error, format string, args ...any) error {
 
 // wireError is how errors travel in RPC responses.
 type wireError struct {
-	Code string `json:"code,omitempty"`
-	Msg  string `json:"msg"`
+	Code   string `json:"code,omitempty"`
+	Msg    string `json:"msg"`
+	SeenAs string `json:"seen_as,omitempty"` // Error.SeenAs; older programs ignore it
 }
 
 func toWire(err error) *wireError {
@@ -88,7 +104,7 @@ func toWire(err error) *wireError {
 	}
 	var ce *Error
 	if errors.As(err, &ce) {
-		return &wireError{Code: ce.Code, Msg: err.Error()}
+		return &wireError{Code: ce.Code, Msg: err.Error(), SeenAs: ce.SeenAs}
 	}
 	return &wireError{Msg: err.Error()}
 }
@@ -98,7 +114,7 @@ func fromWire(w *wireError) error {
 		return nil
 	}
 	if _, ok := sentinels[w.Code]; ok {
-		return &Error{Code: w.Code, Msg: w.Msg}
+		return &Error{Code: w.Code, Msg: w.Msg, SeenAs: w.SeenAs}
 	}
 	return errors.New(w.Msg)
 }

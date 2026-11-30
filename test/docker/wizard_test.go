@@ -256,15 +256,22 @@ func TestDockerWizard(t *testing.T) {
 	}
 
 	// The panel knows it runs in Docker (no download in the image) and the
-	// CLI's invite tells the next machine the Docker commands (D68).
+	// CLI's invite tells the next machine the Docker commands (D68): since
+	// the one-paste lines (D80), "Linux with Docker" first, its line
+	// naming this image and handing the code to `docker exec -i` through a
+	// pipe.
 	var vi struct {
 		Container string `json:"container"`
 	}
 	if code, b := p1.do("GET", "/v1/version", nil, &vi); code != 200 || vi.Container != "docker" {
 		t.Fatalf("version: %d %s", code, b)
 	}
-	if out := dockerT(t, time.Minute, "exec", n1.container(), "coyote", "invite"); !dockerSetupLine.MatchString(out) || !strings.Contains(out, "COYOTE_INVITE=PASTE-THE-CODE") || strings.Contains(out, "run `coyote join`") {
-		t.Fatalf("coyote invite in a container does not give the Docker commands")
+	if out := dockerT(t, time.Minute, "exec", n1.container(), "coyote", "invite"); !dockerSetupLine.MatchString(out) ||
+		!strings.Contains(out, " setup; echo ") || !strings.Contains(out, " | docker exec -i coyote coyote join\n") ||
+		!strings.Contains(out, "On the new computer, paste the line that fits it.") ||
+		strings.Index(out, "Linux with Docker") < 0 || strings.Index(out, "Linux with Docker") > strings.Index(out, "\nLinux:\n") ||
+		strings.Contains(out, "run `coyote join`") {
+		t.Fatalf("coyote invite in a container does not give the Docker line first") // the output holds the code: not logged
 	}
 
 	// 3. Second data container and a witness join through their own

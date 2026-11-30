@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -131,8 +132,23 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 				fmt.Sprintf("Start %s again: the database comes back by itself, with every saved write. Then add a witness (%s invite) so a copy takes over by itself next time.", mainName, cmdName))
 		}
 		if code == "no_eligible_copy" {
-			return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding, and no copy is safe to take over.", mainName),
-				fmt.Sprintf("Start %s again: no copy has all of the latest writes, so none is made the main computer (that could lose data).", mainName))
+			if w := h.FailoverWaitingFor; len(w) > 0 {
+				// Rule 2: a copy that may hold the newest saved writes
+				// does not answer either (finding P2).
+				answering := false
+				for _, n := range data {
+					if slices.Contains(w, n.Name) && !down(n) {
+						answering = true
+					}
+				}
+				return res(ToneDown, waitingForSentence(mainName, w, answering), waitingForNext(mainName, w, answering))
+			}
+			if !s.Cluster.StandbyEligible {
+				return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding, and no copy is safe to take over.", mainName),
+					fmt.Sprintf("Start %s again: the copies may be missing writes saved while it ran on one copy, so none is made the main computer (that could lose data).", mainName))
+			}
+			return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding, and no copy can take over safely right now.", mainName),
+				fmt.Sprintf("Start %s again, or check its network. The problems below say why no copy takes over.", mainName))
 		}
 		return res(ToneDown, fmt.Sprintf("%s, the main computer, is not responding.", mainName),
 			fmt.Sprintf("Start %s again, or check its network.", mainName))
@@ -177,6 +193,12 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 	}
 
 	// 7. Something else needs a look.
+	var away []string // every data computer that does not answer (P3)
+	for _, d := range data {
+		if down(d) {
+			away = append(away, d.Name)
+		}
+	}
 	for _, n := range s.Nodes {
 		m := n.MemberView
 		switch {
@@ -198,6 +220,10 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 				if !down(d) {
 					left++
 				}
+			}
+			if len(away) > 1 {
+				return res(ToneAttention, fmt.Sprintf("%s are not responding. Your data is still on %s.", andList(away), plural(left, "computer", "computers")),
+					fmt.Sprintf("Start %s again (%s up on those computers), or check their network.", andList(away), cmdName))
 			}
 			return res(ToneAttention, fmt.Sprintf("%s is not responding. Your data is still on %s.", m.Name, plural(left, "computer", "computers")),
 				fmt.Sprintf("Start %s again (%s up on that computer), or check its network.", m.Name, cmdName))
@@ -223,14 +249,15 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 	switch {
 	case len(data) <= 1:
 		return res(ToneOK, fmt.Sprintf("Your database is running on %s. Its data is on this one computer, with no copy yet.", mainName),
-			fmt.Sprintf("To keep it running when a computer stops, add more computers: %s invite.", cmdName))
+			fmt.Sprintf("If %s stops, the database stops. Add a second computer: %s invite (it prints the line to paste there).", mainName, cmdName))
 	case len(data) == 2 && len(witnesses) == 0:
+		// What happens when the main computer stops, said plainly, and
+		// the 2-minute fix (easy add).
+		next := fmt.Sprintf("If %s, the main computer, stops, the database waits until it is back. Add a witness (2 minutes) and the copy takes over by itself: %s invite --witness", mainName, cmdName)
 		if h.WritesWait {
-			return res(ToneOK, "Your data is saved on 2 computers. Every write reaches both before it is confirmed.",
-				fmt.Sprintf("Add a witness so a copy takes over by itself if the main computer stops: %s invite.", cmdName))
+			return res(ToneOK, "Your data is saved on 2 computers. Every write reaches both before it is confirmed.", next)
 		}
-		return res(ToneOK, fmt.Sprintf("Your database is running on %s, with a copy on the second computer.", mainName),
-			fmt.Sprintf("Add a witness so a copy takes over by itself if the main computer stops: %s invite.", cmdName))
+		return res(ToneOK, fmt.Sprintf("Your database is running on %s, with a copy on the second computer.", mainName), next)
 	case len(data) == 2:
 		return res(ToneOK, fmt.Sprintf("Your data is saved on %s, and %s keeps watch. If one stops, the other takes over by itself.", plural(live, "computer", "computers"), witnesses[0].Name), "")
 	}
@@ -357,6 +384,59 @@ func orList(names []string) string {
 		return names[0]
 	}
 	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+func andList(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// waitingForSentence: the main computer and copies in the sync set do not
+// answer, and a takeover waits for those copies (rule 2: one of them may
+// hold the newest saved writes). answering: one of them answers this
+// computer but is not running as a copy.
+func waitingForSentence(mainName string, copies []string, answering bool) string {
+	what := "is not responding either"
+	if answering {
+		what = "is not ready to take over either"
+	}
+	who := fmt.Sprintf("%s, a copy that may have the newest saved writes,", copies[0])
+	if len(copies) > 1 {
+		what = "are not responding either"
+		if answering {
+			what = "are not all ready to take over either"
+		}
+		who = fmt.Sprintf("%s, copies that may have the newest saved writes,", andList(copies))
+	}
+	return fmt.Sprintf("%s, the main computer, is not responding, and %s %s.", mainName, who, what)
+}
+
+// waitingForNext: either the main computer back, or every one of those
+// copies (a takeover compares all of them).
+func waitingForNext(mainName string, copies []string, answering bool) string {
+	after := "; the database starts again by itself, with every saved write."
+	var them string
+	switch len(copies) {
+	case 1:
+		them = copies[0]
+	case 2:
+		them = "both " + andList(copies)
+	default:
+		them = "all of " + andList(copies)
+	}
+	if answering {
+		return fmt.Sprintf("Start %s again, or get %s running as %s again (the problems below say what is wrong)%s",
+			mainName, them, map[bool]string{true: "a copy", false: "copies"}[len(copies) == 1], after)
+	}
+	if len(copies) == 1 {
+		return fmt.Sprintf("Start %s or %s again (or check their network)%s", mainName, them, after)
+	}
+	return fmt.Sprintf("Start %s again, or %s (or check their network)%s", mainName, them, after)
 }
 
 func plural(n int, one, many string) string {

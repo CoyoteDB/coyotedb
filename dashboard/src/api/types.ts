@@ -291,6 +291,8 @@ export interface Health {
   degrade_in_ms?: number;
   switching?: Switching | null;
   promote?: PromoteInfo;
+  /** With failover_code no_eligible_copy: the copies a takeover waits for (rule 2), when that is why. */
+  failover_waiting_for?: string[];
 }
 
 export interface Status {
@@ -392,6 +394,22 @@ export interface InviteResponse {
   platform?: Platform | null;
   /** This node runs in a container: what to run on the next computer, with the same image (D68). */
   docker?: DockerJoin | null;
+  /** One line per kind of computer that does everything there; the code goes through a pipe, never as an argument (easy add). */
+  paste?: Paste | null;
+}
+
+/** POST /v1/invites `paste` (internal/agent/paste.go). */
+export interface Paste {
+  /** Linux: installs the background service (starts again after a restart) and joins. Needs sudo. */
+  service: string;
+  /** Mac, Windows or Linux, no administrator rights: runs in that window only (Terminal, PowerShell or cmd). (No `windows` field since round 3b: the Windows service line is not offered.) */
+  window: string;
+  /** Linux with Docker: restart policy, host network, then the code through docker exec -i. */
+  docker: string;
+  /** Docker Desktop (Mac Terminal, or PowerShell on Windows, not cmd): ports published, the container named after the computer (--hostname "$(hostname)"), the database finds the address it sees. Absent before 2026-11-29 round 2. */
+  docker_desktop?: string;
+  /** The container the Docker line makes. */
+  docker_name: string;
 }
 
 export interface DockerJoin {

@@ -26,6 +26,8 @@ func TestReadInvite(t *testing.T) {
 		prompted bool
 	}{
 		{name: "pipe", src: inviteSource{Stdin: strings.NewReader(testCode)}, code: "coyote-abcd efgh"},
+		{name: "cmd echo: trailing space and CRLF", src: inviteSource{Stdin: strings.NewReader("coyote-crlf \r\n")}, code: "coyote-crlf"},
+		{name: "PowerShell with a UTF-8 BOM", src: inviteSource{Stdin: strings.NewReader("\ufeffcoyote-bom\r\n")}, code: "coyote-bom"},
 		{name: "prompt", src: inviteSource{Stdin: strings.NewReader("coyote-typed\nrest"), StdinTTY: true}, code: "coyote-typed", prompted: true},
 		{name: "env", src: inviteSource{Env: " coyote-env ", Stdin: strings.NewReader("ignored")}, code: "coyote-env"},
 		{name: "file", src: inviteSource{File: file}, code: "coyote-fromfile"},

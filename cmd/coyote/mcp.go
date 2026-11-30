@@ -22,7 +22,7 @@ import (
 func cmdMCP(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, mcpHelp()) }
+	fs.Usage = func() { fmt.Fprint(stderr, mcpUsage()) }
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
 	writes := fs.Bool("allow-writes", false, "let the coding agent create databases and users and apply migrations (default: read only)")
@@ -89,4 +89,26 @@ func cmdAgentGuide(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, mcp.Guide())
 	return 0
+}
+
+// mcpUsage is the help of `coyote mcp`.
+func mcpUsage() string {
+	return fmt.Sprintf(`%[1]s mcp: the MCP server that coding tools (Claude Code, Codex, Cursor, Antigravity,
+Gemini CLI, Grok Build, OpenCode, VS Code, ...) start to use this computer's
+%[2]s. It talks over standard input and output; you do not run it by hand.
+
+Set it up in a project folder: %[1]s agent-setup (it writes each tool's file).
+Any other tool that speaks MCP over stdio: give it the command %[1]s with the
+argument mcp (%[1]s agent-setup --print shows the exact line). It needs no
+password, key or environment variable. In Docker the command is
+docker exec -i coyote %[1]s mcp.
+
+By default the tools only read: status, tables, read-only SQL, the connection
+string. --allow-writes also lets them create databases and users and apply
+migrations; deleting data still needs the person's yes.
+
+Usage: %[1]s mcp [--allow-writes]
+
+  --allow-writes        let the coding agent create databases and users and apply migrations
+`, brand.Command, brand.Product) + optDataDir() + optControlPort
 }

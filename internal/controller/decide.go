@@ -52,6 +52,11 @@ type View struct {
 	// FailoverBlocked says why the main node is not being replaced
 	// although its lease ran out ("" when not blocked).
 	FailoverBlocked string `json:"failover_blocked,omitempty"`
+	// FailoverWaitingFor names the copies in the sync set that rule 2
+	// waits for (they do not answer as running copies), when that is why
+	// the main node is not replaced; nil for any other reason. Reporting
+	// only: the decision is made from the same count as before.
+	FailoverWaitingFor []string `json:"failover_waiting_for,omitempty"`
 	// WritesWaiting: commits wait for a copy that is not connected.
 	WritesWaiting    bool          `json:"writes_waiting"`
 	WritesWaitingFor time.Duration `json:"writes_waiting_ns,omitempty"`
@@ -362,6 +367,9 @@ func decideFailover(in Input, p Plan, primary string) Plan {
 		var names []string
 		for _, id := range cands {
 			names = append(names, st.Members[id].Name)
+			if m, found := in.Members[id]; !found || !m.Report.IsHealthyStandby() {
+				p.View.FailoverWaitingFor = append(p.View.FailoverWaitingFor, st.Members[id].Name)
+			}
 		}
 		return block(fmt.Sprintf("%s. Only %d of the copies in the sync set (%s) can be reached; %d are needed to be sure no write is lost (safety rule 2).",
 			gone, ok, strings.Join(names, ", "), need))

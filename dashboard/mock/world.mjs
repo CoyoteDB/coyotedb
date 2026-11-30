@@ -883,7 +883,24 @@ export function createInvite(w, b) {
   addEvent(w, 'invite_created', 'info', { role });
   const inv = { code, expires: iso(expires), id: inviteId, role, command: `coyote ${role === 'witness' ? 'witness' : 'join'}`, platform: LINUX };
   if (w.container) inv.docker = dockerJoin(role, code);
+  inv.paste = pasteFor(role, code);
   return inv;
+}
+
+/** As internal/agent/paste.go pasteFor: one line per kind of computer, the code through a pipe. */
+export function pasteFor(role, code) {
+  const witness = role === 'witness';
+  const cmd = witness ? 'witness' : 'join';
+  const name = witness ? 'coyote-witness' : 'coyote';
+  const vol = witness ? 'coyote-witness' : 'coyote-data';
+  const pipe = `echo ${code} | `;
+  return {
+    service: `sudo coyote service install && ${pipe}sudo coyote ${cmd}`,
+    window: `${pipe}coyote ${cmd}`,
+    docker: `docker run -d --name ${name} --restart unless-stopped --stop-timeout 120${witness ? '' : ' --shm-size 256m'} --network host -v ${vol}:/data coyotedb/coyote:0.2.0 setup; ${pipe}docker exec -i ${name} coyote ${cmd}`,
+    docker_desktop: `docker run -d --name ${name} --hostname "$(hostname)" --restart unless-stopped --stop-timeout 120${witness ? ' -p 7481:7481' : ' --shm-size 256m -p 7481:7481 -p 5432:5432 -p 127.0.0.1:7480:7480'} -v ${vol}:/data coyotedb/coyote:0.2.0 setup; ${pipe}docker exec -i ${name} coyote ${cmd}`,
+    docker_name: name,
+  };
 }
 
 /** As internal/agent/container.go dockerJoin: the next computer's container (D68). */

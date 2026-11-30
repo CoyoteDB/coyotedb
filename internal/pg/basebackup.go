@@ -128,6 +128,11 @@ func (n Node) Clone(ctx context.Context, o CloneOptions) error {
 		if ctx.Err() != nil {
 			return err
 		}
+		// The first line is what the person sees ("Problem (will
+		// retry): ..."): add the tool's own reason to it (finding P1).
+		if why := toolErrorLine(out); why != "" {
+			return fmt.Errorf("%w: %s\n%s", err, why, out)
+		}
 		return fmt.Errorf("%w\n%s", err, out)
 	}
 	if err := prepareStandbyDir(tmp); err != nil {

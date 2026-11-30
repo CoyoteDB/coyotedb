@@ -145,6 +145,12 @@ type Agent struct {
 	advertise []string
 	// advertiseExplicit: --advertise was given on this command line.
 	advertiseExplicit bool
+	// findAddr: a join inside a container with only the container's own
+	// addresses announces none; the database finds the address it sees
+	// (easy add). findAddrErr is the D51 refusal it replaced, said when
+	// an older database cannot do that.
+	findAddr    bool
+	findAddrErr error
 	// addrs: the address check (addrwatch.go, D66).
 	addrs addrWatch
 	// clusterOpened: when this agent's cluster node started (status says
@@ -666,7 +672,14 @@ func (a *Agent) plan() error {
 			return &ExitError{Code: 1, Msg: err.Error()}
 		}
 		cerr := containerAddressCheck(a.listen, adv, netdetect.Container)
-		if cerr != nil && a.lifecycle != lcStart {
+		if cerr != nil && a.lifecycle == lcJoin && listensEverywhere(a.listen) {
+			// Inside a container with only the container's own addresses
+			// (D51): a join announces none, and the database finds the
+			// address it sees this computer at (cluster/join_reach.go).
+			a.findAddr, a.findAddrErr = true, cerr
+			adv, cerr = nil, nil
+			a.addrNotes = []string{"This runs in a container: the database finds the address it sees this computer at."}
+		} else if cerr != nil && a.lifecycle != lcStart {
 			return cerr
 		}
 		a.advertise = adv // nil: the listener's own address
@@ -675,7 +688,9 @@ func (a *Agent) plan() error {
 		// is not detected again while running or at the next start; the
 		// address check says when the computer no longer has it (D66).
 		detected = adv
-		a.addrNotes = describeAddresses(adv, rep)
+		if !a.findAddr {
+			a.addrNotes = describeAddresses(adv, rep)
+		}
 		var ee *ExitError
 		if errors.As(cerr, &ee) {
 			// A member keeps running as before; it is only told.
@@ -811,6 +826,9 @@ func (a *Agent) openCluster(ctx context.Context, plat cluster.Platform) error {
 		MixedFieldsOK:   a.mixedFieldsOK,
 		Version:         a.cfg.Version,
 		PGBuilds:        knownPGBuilds(),
+		// As the leader: refuse a data join beyond what the main node's
+		// replication connections allow (D83).
+		MaxDataMembers: pg.MaxDataNodes,
 	}
 	if a.role == cluster.RoleData {
 		ccfg.PGAddr = a.localPGAddr
@@ -848,11 +866,50 @@ func (a *Agent) openCluster(ctx context.Context, plat cluster.Platform) error {
 			a.say("%s", linuxRecommended)
 		}
 		a.cn, err = cluster.Join(ctx, ccfg, a.cfg.Invite)
+		var ce *cluster.Error
+		if err != nil && ctx.Err() == nil && errors.As(err, &ce) && ce.SeenAs != "" {
+			// The database reached this computer, its key proven, at the
+			// address it sees it at, not at the announced ones: join once
+			// more announcing that one (nothing was written, the code is
+			// unused).
+			seen := ce.SeenAs
+			a.say("Using %s: the address your database sees this computer at.", seen)
+			a.setup.step(stepContact, stepActive, fmt.Sprintf("Using %s: the address your database sees this computer at.", seen))
+			a.log.Info("joining again at the address the database sees", "advertise", seen, "was", a.advertise)
+			a.advertise, a.advertiseExplicit = []string{seen}, true
+			ccfg.AdvertiseAddrs, ccfg.AdvertiseExplicit, ccfg.Listener = a.advertise, true, nil
+			if uerr := a.st.update(func(f *agentFile) { f.Advertise, f.AddrSeenLocal = []string{seen}, nil }); uerr != nil {
+				return uerr
+			}
+			a.cn, err = cluster.Join(ctx, ccfg, a.cfg.Invite)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			a.log.Error("join failed", "err", err)
+			if a.findAddr && errors.Is(err, cluster.ErrJoinerUnreachable) && len(a.advertise) == 0 {
+				_, port, _ := net.SplitHostPort(a.listen)
+				return &ExitError{Code: 1, Msg: containerNotFoundText(port), Cause: err}
+			}
+			if a.findAddr && errors.Is(err, cluster.ErrInvalid) {
+				// An older leader: it cannot find the address, and it
+				// refuses a joiner that gives none (nothing written).
+				var ee *ExitError
+				if errors.As(a.findAddrErr, &ee) {
+					return &ExitError{Code: 1, Msg: "Your database runs an older version of " + brand.Product + " that cannot find this computer's address. " + ee.Msg, Cause: err}
+				}
+			}
+			if pending, perr := cluster.HasPendingJoin(a.clusterDir()); perr == nil && !pending {
+				// Refused, and nothing is half-done: this folder is in no
+				// database, so the address this attempt chose is not kept.
+				// The next try (the same line, or a new --advertise) finds
+				// it again instead of reusing one the database could not
+				// reach (easy add).
+				if uerr := a.st.update(func(f *agentFile) { f.Advertise, f.AddrSeenLocal = nil, nil }); uerr != nil {
+					a.log.Warn("forget the refused address", "err", uerr)
+				}
+			}
 			return &ExitError{Code: 1, Msg: friendlyJoinError(err), Cause: err}
 		}
 		if a.role == cluster.RoleWitness {

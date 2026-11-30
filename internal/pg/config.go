@@ -20,6 +20,42 @@ const AgentConfFile = "coyote.conf"
 // includeLine is the only line we ever add to postgresql.conf.
 const includeLine = "include = '" + AgentConfFile + "'"
 
+// Replication connections and the most data nodes (D83). These three
+// numbers belong together:
+//
+//   - MaxWALSenders (max_wal_senders) is fixed. Raising it is not a simple
+//     change: a standby refuses to replay WAL from a primary whose value is
+//     higher than its own, so during a rolling update a main node on the
+//     new value would stop the copies still on the old one.
+//   - On the main node, each streaming copy holds 1 sender; a copy being
+//     made or made again (pg_basebackup --wal-method=stream) holds 2
+//     (CloneSenders) and streams on none meanwhile; a full backup of the
+//     main node's own database (pg_basebackup --wal-method=none, D63)
+//     holds 1 (BackupSenders). pg_rewind, logical live copies (they
+//     stream from the old database, not from ours) and the agent's own
+//     queries use none.
+//   - With N data nodes, one copy being made (a new one joining, or one
+//     made again) while a full backup runs on the main node needs
+//     (N-2) + CloneSenders + BackupSenders senders. That fits in
+//     MaxWALSenders while N is at most MaxDataNodes =
+//     MaxWALSenders - CloneSenders - BackupSenders + 2 = 9. Rarer overlaps (two copies made at once
+//     during a backup, or a copy made while the main node still holds the
+//     old sender of a copy that lost power, until wal_sender_timeout ends
+//     it) can need one more: the second pg_basebackup is then refused and
+//     tried again (a clone every 2 s, a scheduled backup at the next
+//     check) until a sender is free. Nothing is lost; it only waits.
+//
+// The cluster leader refuses a data join beyond MaxDataNodes (cluster
+// ErrDataFull). MaxReplicationSlots (one slot per other data node) is
+// never the tighter limit.
+const (
+	MaxWALSenders       = 10
+	MaxReplicationSlots = 10
+	CloneSenders        = 2
+	BackupSenders       = 1
+	MaxDataNodes        = MaxWALSenders - CloneSenders - BackupSenders + 2
+)
+
 // Config is the agent-owned Postgres configuration.
 type Config struct {
 	Port   int
@@ -87,8 +123,8 @@ func RenderConf(c Config) string {
 	w("wal_level", "replica")
 	w("wal_log_hints", "on")
 	w("full_page_writes", "on")
-	w("max_wal_senders", "10")
-	w("max_replication_slots", "10")
+	w("max_wal_senders", fmt.Sprint(MaxWALSenders))
+	w("max_replication_slots", fmt.Sprint(MaxReplicationSlots))
 	w("hot_standby", "on")
 	w("wal_keep_size", quoteConf(DefaultWALKeep))
 	maxKeep := c.MaxSlotWALKeep

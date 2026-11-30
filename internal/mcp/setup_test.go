@@ -24,6 +24,22 @@ func apply(t *testing.T, o SetupOptions) []Change {
 	return ch
 }
 
+// skipNote plans o and returns the note of its one "skip" row ("" when no
+// row is skipped).
+func skipNote(t *testing.T, o SetupOptions) string {
+	t.Helper()
+	ch, err := PlanSetup(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range ch {
+		if c.Action == "skip" {
+			return c.Note
+		}
+	}
+	return ""
+}
+
 func read(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
@@ -81,7 +97,7 @@ func TestSetupFreshAndIdempotent(t *testing.T) {
 	o := opts(dir, AllTools...)
 	o.Remove = true
 	for _, c := range apply(t, o) {
-		if c.Action != "delete" {
+		if c.Existed && c.Action != "delete" || !c.Existed && c.Action != "unchanged" {
 			t.Fatalf("remove: %s %s", c.Path, c.Action)
 		}
 	}
@@ -153,23 +169,24 @@ func TestSetupRefusesForeignEntryAndBadJSON(t *testing.T) {
 	p := filepath.Join(dir, ".mcp.json")
 	foreign := `{"mcpServers": {"coyotedb": {"command": "something-else"}}}`
 	write(t, p, foreign)
-	if _, err := PlanSetup(opts(dir, ToolClaude)); err == nil || !strings.Contains(err.Error(), "left alone") {
-		t.Fatalf("foreign entry: %v", err)
+	if n := skipNote(t, opts(dir, ToolClaude)); !strings.Contains(n, "left alone") {
+		t.Fatalf("foreign entry: %q", n)
 	}
 	o := opts(dir, ToolClaude)
 	o.Remove = true
-	if _, err := PlanSetup(o); err == nil {
-		t.Fatal("remove took a foreign entry")
+	apply(t, o)
+	if n := skipNote(t, o); !strings.Contains(n, "does not run `coyote mcp`") || strings.Contains(n, "Add this") {
+		t.Fatalf("remove of a foreign entry: %q", n)
 	}
 	if read(t, p) != foreign {
 		t.Fatal("file changed")
 	}
 	write(t, p, "{ // comment\n}")
-	if _, err := PlanSetup(opts(dir, ToolClaude)); err == nil || !strings.Contains(err.Error(), "by hand") {
-		t.Fatalf("bad JSON: %v", err)
+	if n := skipNote(t, opts(dir, ToolClaude)); !strings.Contains(n, "by hand") || !strings.Contains(n, `"mcpServers"`) {
+		t.Fatalf("bad JSON: %q", n)
 	}
 	write(t, p, `[1]`)
-	if _, err := PlanSetup(opts(dir, ToolClaude)); err == nil {
+	if skipNote(t, opts(dir, ToolClaude)) == "" {
 		t.Fatal("array accepted")
 	}
 }
@@ -209,8 +226,8 @@ func mustJSON(v any) json.RawMessage {
 func TestSetupCodexDuplicateTable(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, ".codex", "config.toml"), "[mcp_servers.coyotedb]\ncommand = \"x\"\n")
-	if _, err := PlanSetup(opts(dir, ToolCodex)); err == nil || !strings.Contains(err.Error(), "outside") {
-		t.Fatalf("duplicate table: %v", err)
+	if n := skipNote(t, opts(dir, ToolCodex)); !strings.Contains(n, "outside") {
+		t.Fatalf("duplicate table: %q", n)
 	}
 }
 
@@ -240,8 +257,8 @@ func TestSetupAgentsMDKeepsText(t *testing.T) {
 	}
 	// A broken marker pair: left alone.
 	write(t, p, "x\n"+mdBegin+" -->\nhalf\n")
-	if _, err := PlanSetup(opts(dir, ToolAgents)); err == nil || !strings.Contains(err.Error(), "markers") {
-		t.Fatalf("broken markers: %v", err)
+	if n := skipNote(t, opts(dir, ToolAgents)); !strings.Contains(n, "markers") {
+		t.Fatalf("broken markers: %q", n)
 	}
 }
 
@@ -287,5 +304,407 @@ func TestSetupJSONIndent(t *testing.T) {
 	want := "{\n  \"mcpServers\": {\n    \"other\": {\n      \"command\": \"x\"\n    },\n    \"coyotedb\": {\n      \"type\": \"stdio\",\n      \"command\": \"coyote\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}\n"
 	if got := read(t, filepath.Join(dir, ".mcp.json")); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Every tool's file has the shape its documentation gives, and a second run
+// changes nothing.
+func TestSetupEveryToolsShape(t *testing.T) {
+	dir := t.TempDir()
+	o := opts(dir, AllTools...)
+	o.Args = []string{"mcp", "--allow-writes"}
+	apply(t, o)
+	decode := func(rel string, v any) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, rel))), v); err != nil {
+			t.Fatalf("%s: %v", rel, err)
+		}
+	}
+	// Antigravity and Gemini CLI: command and args, no type.
+	for _, rel := range []string{".agents/mcp_config.json", ".gemini/settings.json"} {
+		var cfg struct {
+			MCPServers map[string]map[string]any `json:"mcpServers"`
+		}
+		decode(rel, &cfg)
+		e := cfg.MCPServers[ServerName]
+		if e["command"] != "coyote" || len(e) != 2 || len(e["args"].([]any)) != 2 {
+			t.Fatalf("%s: %v", rel, e)
+		}
+	}
+	// VS Code: the root .mcp.json it shares with Claude Code (D84); no
+	// .vscode folder is made.
+	var vs struct {
+		MCPServers map[string]serverEntry `json:"mcpServers"`
+	}
+	decode(".mcp.json", &vs)
+	if e := vs.MCPServers[ServerName]; e.Type != "stdio" || e.Command != "coyote" || len(e.Args) != 2 {
+		t.Fatalf("vscode: %+v", e)
+	}
+	if fileExists(filepath.Join(dir, ".vscode")) {
+		t.Fatal(".vscode made")
+	}
+	// OpenCode 2: mcp > servers, type local, command as one list.
+	var oc struct {
+		MCP struct {
+			Servers map[string]struct {
+				Type    string   `json:"type"`
+				Command []string `json:"command"`
+			} `json:"servers"`
+		} `json:"mcp"`
+	}
+	decode("opencode.json", &oc)
+	if e := oc.MCP.Servers[ServerName]; e.Type != "local" || strings.Join(e.Command, " ") != "coyote mcp --allow-writes" {
+		t.Fatalf("opencode: %+v", e)
+	}
+	// Grok Build: the same table as Codex.
+	if g := read(t, filepath.Join(dir, ".grok", "config.toml")); !strings.Contains(g, "[mcp_servers.coyotedb]\ncommand = \"coyote\"\nargs = [\"mcp\", \"--allow-writes\"]\n") {
+		t.Fatalf("grok:\n%s", g)
+	}
+	// Gemini CLI reads GEMINI.md, not AGENTS.md: the block is in both.
+	for _, rel := range []string{"AGENTS.md", "GEMINI.md"} {
+		if md := read(t, filepath.Join(dir, rel)); !strings.Contains(md, "plan_project_database") {
+			t.Fatalf("%s:\n%s", rel, md)
+		}
+	}
+	for _, c := range apply(t, o) {
+		if c.Action != "unchanged" {
+			t.Fatalf("second run: %s %s", c.Path, c.Action)
+		}
+	}
+}
+
+// OpenCode's config is the project's whole opencode.json: the rest of it,
+// and other servers, stay; remove gives the file back.
+func TestSetupOpenCodeKeepsConfig(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "opencode.json")
+	orig := `{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "timeout": {"startup": 30000},
+    "servers": {"other": {"type": "local", "command": ["x"]}}
+  }
+}
+`
+	write(t, p, orig)
+	apply(t, opts(dir, ToolOpenCode))
+	got := read(t, p)
+	if !strings.Contains(got, `"other"`) || !strings.Contains(got, `"startup": 30000`) || !strings.Contains(got, `"coyotedb"`) {
+		t.Fatalf("got:\n%s", got)
+	}
+	o := opts(dir, ToolOpenCode)
+	o.Remove = true
+	apply(t, o)
+	var back, want any
+	_ = json.Unmarshal([]byte(read(t, p)), &back)
+	_ = json.Unmarshal([]byte(orig), &want)
+	if b1, b2 := mustJSON(back), mustJSON(want); string(b1) != string(b2) {
+		t.Fatalf("remove did not restore:\n%s\nwant\n%s", b1, b2)
+	}
+	// Our entry in the list form is recognised; a foreign one is not taken.
+	if !isOurs(json.RawMessage(`{"type":"local","command":["C:\\Tools\\coyote.exe","mcp"]}`)) {
+		t.Fatal("list form not recognised")
+	}
+	write(t, p, `{"mcp": {"servers": {"coyotedb": {"type": "local", "command": ["docker", "exec", "-i", "coyote", "coyote", "mcp"]}}}}`)
+	if n := skipNote(t, opts(dir, ToolOpenCode)); !strings.Contains(n, "left alone") {
+		t.Fatalf("foreign entry: %q", n)
+	}
+	// opencode.jsonc alone is the file used; with comments it is left alone.
+	_ = os.Remove(p)
+	write(t, filepath.Join(dir, "opencode.jsonc"), "{\n  // mine\n}\n")
+	ch, err := PlanSetup(opts(dir, ToolOpenCode))
+	if err != nil || len(ch) != 1 || ch[0].Action != "skip" || filepath.Base(ch[0].Path) != "opencode.jsonc" || !strings.Contains(ch[0].Note, `"mcp" > "servers"`) {
+		t.Fatalf("jsonc: %v %+v", err, ch)
+	}
+}
+
+// Claude Code reads AGENTS.md only when there is no CLAUDE.md: with one,
+// the block goes there too; without, no CLAUDE.md is made.
+func TestSetupClaudeMD(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range apply(t, opts(dir, ToolClaude, ToolAgents)) {
+		if strings.Contains(c.Path, "CLAUDE") {
+			t.Fatalf("made %s", c.Path)
+		}
+	}
+	p := filepath.Join(dir, ".claude", "CLAUDE.md")
+	write(t, p, "# Rules\n")
+	apply(t, opts(dir, ToolClaude, ToolAgents))
+	if got := read(t, p); !strings.HasPrefix(got, "# Rules\n\n"+mdBegin) {
+		t.Fatalf("CLAUDE.md:\n%s", got)
+	}
+	// Not chosen: not touched.
+	q := filepath.Join(dir, "CLAUDE.md")
+	write(t, q, "x\n")
+	apply(t, opts(dir, ToolCodex, ToolAgents))
+	if read(t, q) != "x\n" {
+		t.Fatal("CLAUDE.md changed for codex")
+	}
+	// Remove takes the block out of every file it is in.
+	o := opts(dir)
+	o.Tools, o.Remove = AllTools, true
+	apply(t, o)
+	if got := read(t, p); got != "# Rules\n" {
+		t.Fatalf("after remove: %q", got)
+	}
+	if fileExists(filepath.Join(dir, "AGENTS.md")) {
+		t.Fatal("AGENTS.md left")
+	}
+}
+
+// One file that cannot be changed does not block the others: it is a skip
+// row, the rest are written; on --remove too, with removal words.
+func TestSetupOneBadFileDoesNotBlockOthers(t *testing.T) {
+	dir := t.TempDir()
+	jsonc := filepath.Join(dir, "opencode.jsonc")
+	write(t, jsonc, "{\n  // mine\n  \"theme\": \"x\"\n}\n")
+	cur := filepath.Join(dir, ".cursor", "mcp.json")
+	foreign := `{"mcpServers": {"coyotedb": {"command": "docker", "args": ["exec", "-i", "coyote", "coyote", "mcp"]}}}`
+	write(t, cur, foreign)
+	ch := apply(t, opts(dir, AllTools...))
+	skips := map[string]string{}
+	for _, c := range ch {
+		if c.Action == "skip" {
+			skips[filepath.Base(c.Path)] = c.Note
+		} else if c.Action != "create" {
+			t.Fatalf("%s: %s", c.Path, c.Action)
+		}
+	}
+	if len(skips) != 2 || !strings.Contains(skips["opencode.jsonc"], "Add this under") || !strings.Contains(skips["mcp.json"], "Rename or remove") {
+		t.Fatalf("skips: %v", skips)
+	}
+	for _, rel := range []string{".mcp.json", ".codex/config.toml", ".grok/config.toml", "AGENTS.md"} {
+		if !strings.Contains(read(t, filepath.Join(dir, rel)), "coyote") {
+			t.Fatalf("%s not written", rel)
+		}
+	}
+	// Remove: ours goes everywhere else; the two stay as they were, with
+	// words for a removal.
+	o := opts(dir, AllTools...)
+	o.Remove = true
+	ch = apply(t, o)
+	skips = map[string]string{}
+	for _, c := range ch {
+		if c.Action == "skip" {
+			skips[filepath.Base(c.Path)] = c.Note
+		}
+	}
+	if n := skips["opencode.jsonc"]; !strings.Contains(n, "could not be read") || !strings.Contains(n, "delete that entry by hand") || strings.Contains(n, "Add this") {
+		t.Fatalf("remove words: %q", n)
+	}
+	if _, ok := skips["mcp.json"]; !ok || len(skips) != 2 {
+		t.Fatalf("remove skips: %v", skips)
+	}
+	if read(t, jsonc) != "{\n  // mine\n  \"theme\": \"x\"\n}\n" || read(t, cur) != foreign {
+		t.Fatal("a skipped file changed")
+	}
+	if fileExists(filepath.Join(dir, ".mcp.json")) || fileExists(filepath.Join(dir, "AGENTS.md")) {
+		t.Fatal("ours was not removed from the other files")
+	}
+}
+
+// rows returns the rows of a plan by file, relative to dir, with "/".
+func rows(t *testing.T, dir string, ch []Change) map[string]Change {
+	t.Helper()
+	m := map[string]Change{}
+	for _, c := range ch {
+		rel, _ := filepath.Rel(dir, c.Path)
+		rel = filepath.ToSlash(rel)
+		if _, dup := m[rel]; dup {
+			t.Fatalf("two rows for %s", rel)
+		}
+		m[rel] = c
+	}
+	return m
+}
+
+const legacyOurs = `{
+  "servers": {
+    "coyotedb": {"type": "stdio", "command": "coyote", "args": ["mcp"]}
+  }
+}
+`
+
+// D84: VS Code alone gets the root .mcp.json, in the shape Claude Code
+// uses; nothing under .vscode is made.
+func TestSetupVSCodeFresh(t *testing.T) {
+	dir := t.TempDir()
+	r := rows(t, dir, apply(t, opts(dir, ToolVSCode)))
+	c, ok := r[".mcp.json"]
+	if len(r) != 1 || !ok || c.Tool != ToolVSCode || c.Action != "create" || c.Legacy || len(c.Also) != 0 {
+		t.Fatalf("rows: %+v", r)
+	}
+	var cfg struct {
+		MCPServers map[string]serverEntry `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, ".mcp.json"))), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if e := cfg.MCPServers[ServerName]; e.Type != "stdio" || e.Command != "coyote" || strings.Join(e.Args, " ") != "mcp" {
+		t.Fatalf("entry: %+v", e)
+	}
+	if fileExists(filepath.Join(dir, ".vscode")) {
+		t.Fatal(".vscode made")
+	}
+	for _, c := range apply(t, opts(dir, ToolVSCode)) {
+		if c.Action != "unchanged" {
+			t.Fatalf("second run: %s %s", c.Path, c.Action)
+		}
+	}
+}
+
+// An old .vscode/mcp.json that only held our entry goes, and so does the
+// .vscode folder when nothing else is in it; with other files the folder
+// stays.
+func TestSetupVSCodeMigratesOnlyOurs(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, ".vscode", "mcp.json"), legacyOurs)
+		if other {
+			write(t, filepath.Join(dir, ".vscode", "settings.json"), "{}\n")
+		}
+		r := rows(t, dir, apply(t, opts(dir, ToolVSCode)))
+		l := r[".vscode/mcp.json"]
+		if !l.Legacy || l.Action != "delete" || r[".mcp.json"].Action != "create" || len(r) != 2 {
+			t.Fatalf("rows: %+v", r)
+		}
+		if fileExists(filepath.Join(dir, ".vscode", "mcp.json")) {
+			t.Fatal("old file left")
+		}
+		if got := fileExists(filepath.Join(dir, ".vscode")); got != other {
+			t.Fatalf("other files %v: .vscode exists %v", other, got)
+		}
+		if other && read(t, filepath.Join(dir, ".vscode", "settings.json")) != "{}\n" {
+			t.Fatal("settings.json changed")
+		}
+		// Again: nothing to do, and no row for the old place.
+		r = rows(t, dir, apply(t, opts(dir, ToolVSCode)))
+		if len(r) != 1 || r[".mcp.json"].Action != "unchanged" {
+			t.Fatalf("second run: %+v", r)
+		}
+	}
+}
+
+// Other servers and keys in .vscode/mcp.json stay; only ours goes.
+func TestSetupVSCodeMigratesKeepsOthers(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, ".vscode", "mcp.json")
+	orig := `{
+  "inputs": [{"type": "promptString", "id": "tok", "password": true}],
+  "servers": {
+    "github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+    "coyotedb": {"type": "stdio", "command": "/opt/coyote/coyote", "args": ["mcp", "--data-dir", "/srv/coyote"]},
+    "time": {"command": "uvx", "args": ["mcp-server-time"], "env": {"TZ": "${input:tok}"}}
+  }
+}
+`
+	want := `{
+  "inputs": [{"type": "promptString", "id": "tok", "password": true}],
+  "servers": {
+    "github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"},
+    "time": {"command": "uvx", "args": ["mcp-server-time"], "env": {"TZ": "${input:tok}"}}
+  }
+}
+`
+	write(t, p, orig)
+	r := rows(t, dir, apply(t, opts(dir, ToolVSCode)))
+	if l := r[".vscode/mcp.json"]; !l.Legacy || l.Action != "update" {
+		t.Fatalf("rows: %+v", r)
+	}
+	var got, exp any
+	if err := json.Unmarshal([]byte(read(t, p)), &got); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal([]byte(want), &exp)
+	if b1, b2 := mustJSON(got), mustJSON(exp); string(b1) != string(b2) {
+		t.Fatalf("got\n%s\nwant\n%s", b1, b2)
+	}
+	// Order kept: inputs, then github before time.
+	s := read(t, p)
+	if strings.Index(s, `"inputs"`) > strings.Index(s, `"servers"`) || strings.Index(s, `"github"`) > strings.Index(s, `"time"`) {
+		t.Fatalf("order changed:\n%s", s)
+	}
+	if !strings.Contains(read(t, filepath.Join(dir, ".mcp.json")), ServerName) {
+		t.Fatal(".mcp.json not written")
+	}
+	// A coyotedb entry there that is not ours (the docker exec form) is left
+	// alone on setup, without a row, and named on --remove.
+	foreign := `{"servers": {"coyotedb": {"command": "docker", "args": ["exec", "-i", "coyote", "coyote", "mcp"]}}}`
+	write(t, p, foreign)
+	if r := rows(t, dir, apply(t, opts(dir, ToolVSCode))); len(r) != 1 {
+		t.Fatalf("foreign on setup: %+v", r)
+	}
+	o := opts(dir, ToolVSCode)
+	o.Remove = true
+	r = rows(t, dir, apply(t, o))
+	if l := r[".vscode/mcp.json"]; l.Action != "skip" || !l.Legacy || !strings.Contains(l.Note, "Delete it by hand") {
+		t.Fatalf("foreign on remove: %+v", r)
+	}
+	if read(t, p) != foreign {
+		t.Fatal("foreign file changed")
+	}
+}
+
+// Claude Code and VS Code together: .mcp.json is planned once, in the
+// Claude Code row, which names VS Code too; the old place is still cleaned.
+func TestSetupClaudeAndVSCodeOneFile(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".vscode", "mcp.json"), legacyOurs)
+	ch := apply(t, opts(dir, ToolClaude, ToolVSCode))
+	r := rows(t, dir, ch)
+	m := r[".mcp.json"]
+	if len(r) != 2 || m.Tool != ToolClaude || strings.Join(m.Also, ",") != ToolVSCode || m.Action != "create" || r[".vscode/mcp.json"].Action != "delete" {
+		t.Fatalf("rows: %+v", r)
+	}
+	if n := strings.Count(read(t, filepath.Join(dir, ".mcp.json")), `"coyotedb"`); n != 1 {
+		t.Fatalf("%d entries", n)
+	}
+	// With all tools the same holds.
+	r = rows(t, dir, apply(t, opts(dir, AllTools...)))
+	if m := r[".mcp.json"]; m.Tool != ToolClaude || strings.Join(m.Also, ",") != ToolVSCode || m.Action != "unchanged" {
+		t.Fatalf("all: %+v", m)
+	}
+	// A .mcp.json that cannot be read: VS Code keeps its old entry.
+	write(t, filepath.Join(dir, ".vscode", "mcp.json"), legacyOurs)
+	write(t, filepath.Join(dir, ".mcp.json"), "{ // mine\n}\n")
+	r = rows(t, dir, apply(t, opts(dir, ToolClaude, ToolVSCode)))
+	if r[".mcp.json"].Action != "skip" || len(r) != 1 || read(t, filepath.Join(dir, ".vscode", "mcp.json")) != legacyOurs {
+		t.Fatalf("skip: %+v", r)
+	}
+	r = rows(t, dir, apply(t, opts(dir, ToolVSCode)))
+	if r[".mcp.json"].Action != "skip" || len(r) != 1 || read(t, filepath.Join(dir, ".vscode", "mcp.json")) != legacyOurs {
+		t.Fatalf("skip, vscode alone: %+v", r)
+	}
+}
+
+// --remove takes ours out of both places; other servers stay.
+func TestSetupVSCodeRemoveBoth(t *testing.T) {
+	for _, tools := range [][]string{{ToolVSCode}, AllTools} {
+		dir := t.TempDir()
+		apply(t, opts(dir, ToolVSCode))
+		write(t, filepath.Join(dir, ".vscode", "mcp.json"), `{"servers": {"other": {"command": "x"}, "coyotedb": {"type": "stdio", "command": "coyote", "args": ["mcp"]}}}`)
+		o := opts(dir, tools...)
+		o.Remove = true
+		r := rows(t, dir, apply(t, o))
+		if r[".mcp.json"].Action != "delete" || r[".vscode/mcp.json"].Action != "update" || !r[".vscode/mcp.json"].Legacy {
+			t.Fatalf("%v: %+v", tools, r)
+		}
+		if fileExists(filepath.Join(dir, ".mcp.json")) {
+			t.Fatal(".mcp.json left")
+		}
+		got := read(t, filepath.Join(dir, ".vscode", "mcp.json"))
+		if strings.Contains(got, ServerName) || !strings.Contains(got, `"other"`) {
+			t.Fatalf("after remove:\n%s", got)
+		}
+		// Only ours in the old file: it goes, and the empty folder too.
+		write(t, filepath.Join(dir, ".vscode", "mcp.json"), legacyOurs)
+		r = rows(t, dir, apply(t, o))
+		if r[".vscode/mcp.json"].Action != "delete" || fileExists(filepath.Join(dir, ".vscode", "mcp.json")) {
+			t.Fatalf("%v: %+v", tools, r)
+		}
+		if os.Remove(filepath.Join(dir, ".vscode")) == nil {
+			// It would only succeed if the folder had been left behind empty.
+			t.Fatal("empty .vscode left")
+		}
 	}
 }

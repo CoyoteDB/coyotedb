@@ -31,7 +31,7 @@ func helpGroups() []helpGroup {
 			{"setup", "the same, step by step in your web browser"},
 		}},
 		{"Add a computer", [][2]string{
-			{"invite", "make a code (it works once) for the next computer"},
+			{"invite", "make a code (it works once) for the next computer; --witness for a witness"},
 			{"join", "on the new computer: join with that code (it asks for it)"},
 			{"witness", "on a small extra computer: holds no data; it only helps the others agree"},
 		}},
@@ -56,7 +56,7 @@ func helpGroups() []helpGroup {
 			{"node set-address NAME HOST:PORT", "record a computer's new address"},
 		}},
 		{"For coding tools", [][2]string{
-			{"agent-setup", "let Claude Code, Codex or Cursor use the database"},
+			{"agent-setup", "let coding tools (Claude Code, Codex, Cursor, Antigravity, ...) use the database"},
 			{"agent-guide", "the guide for coding agents"},
 			{"mcp", "the MCP server those tools start (agent-setup sets it up)"},
 		}},
@@ -251,19 +251,49 @@ Usage: %[1]s join [options]
 	case "witness":
 		return fmt.Sprintf(`%[1]s witness: add this computer as a witness. It holds no data; it only helps
 the others agree, so with two data computers and a witness a copy takes over
-by itself when the main computer stops. Any small, always-on computer will do.
-It asks for the invite code.
+by itself when the main computer stops. It asks for the invite code, or reads
+it from a pipe: %[1]s invite --witness prints the whole line to paste.
+
+Where a witness can run (any computer that stays on, other than the two data
+computers; it needs little memory and almost no disk):
+
+  The computer your app runs on, when it is not one of the data computers
+  (it is often on all the time anyway). On Linux:
+      sudo %[1]s service install && echo CODE | sudo %[1]s witness
+  A small always-on computer at home or in the office (a mini PC, a home
+  server, a NAS that runs Docker):
+      the same line, or the Docker line from %[1]s invite --witness
+  A cheap rented server (any provider, the smallest size is enough):
+      the Docker line from %[1]s invite --witness, or the same line as above
+  Docker Desktop on a Mac or Windows: the Docker Desktop line from
+      %[1]s invite --witness, in the Mac Terminal or in PowerShell (not
+      cmd). It publishes port 7481; the database finds the address it sees
+      that computer at, and the witness takes that computer's name.
+  A Mac or Windows without Docker Desktop: echo CODE | %[1]s witness
+      (in Terminal, PowerShell or cmd) runs it in that window only: it
+      stops when the window closes. To have it start again by itself, use
+      the Docker Desktop line.
+
+The Docker image runs on Linux on Intel/AMD and ARM (64-bit). The witness must
+reach the data computers on their port 7481, and they must reach it on its own.
 
 Usage: %[1]s witness [options]
 
 `, c) + inviteOpts + startOpts(true)
 	case "invite":
 		return fmt.Sprintf(`%[1]s invite: make an invite code for the next computer. It works once.
-On the new computer run %[1]s join (or %[1]s witness) and paste it.
+It prints one line to paste on the new computer, per kind of computer
+(Linux, Docker on Linux, Docker Desktop on a Mac or Windows, and one that
+runs in that window only): the line installs CoyoteDB's background service
+or starts the container, and joins with the code. The code alone works in the
+setup page too (%[1]s setup).
 
-Usage: %[1]s invite [--ttl 1h]
+Usage: %[1]s invite [--witness] [--ttl 1h] [--code-only | --json]
 
+  --witness             the code is for a witness (holds no data; it only helps the others agree)
   --ttl TIME            how long the code stays valid: 30m, 24h or 7d (default 1h, at most 7d)
+  --code-only           print only the code and a newline (for scripts: pass it on through a
+                        pipe or a file, for example --invite-file, never as a command's argument)
 `, c) + optDataDir() + optControlPort + optJSON
 	case "status":
 		return fmt.Sprintf(`%[1]s status: is everything all right, and what to do if not. The first line
@@ -514,46 +544,9 @@ Usage: %[1]s node set-address NAME HOST:PORT[,HOST:PORT...] [--local] [--force]
 `, brand.Command) + optJSON + optDataDir() + optControlPort
 }
 
-func agentSetupHelp() string {
-	return fmt.Sprintf(`%[1]s agent-setup: let the coding tools in a project folder use this computer's
-%[2]s:
-  claude   Claude Code   .mcp.json             (it asks once to allow it)
-  codex    Codex         .codex/config.toml    (read in projects Codex trusts)
-  cursor   Cursor        .cursor/mcp.json
-  agents   AGENTS.md     a short block on how to use the database
-Only %[1]s's own entry or marked block is written; the rest of each file is
-kept. No password or connection string goes into these files. Without --tools
-it sets up the tools it finds, plus AGENTS.md. The tools only read unless you
-allow more; without --allow-writes or --read-only it asks. Run it again to
-change the choice.
+func agentSetupHelp() string { return agentSetupUsage() }
 
-Usage: %[1]s agent-setup [--dir PROJECT] [--tools claude,codex,cursor,agents]
-                         [--allow-writes | --read-only] [--dry-run] [--remove]
-
-  --dir PROJECT         the project folder (default: this folder)
-  --tools LIST          which tools, comma-separated: claude, codex, cursor, agents, or all
-  --allow-writes        let them create databases and users and change tables (deleting data
-                        still needs your yes)
-  --read-only           they only read (do not ask)
-  --dry-run             print exactly what would be written, and write nothing
-  --remove              take %[1]s's entries out of the files again
-`, brand.Command, brand.Product) + optDataDir()
-}
-
-func mcpHelp() string {
-	return fmt.Sprintf(`%[1]s mcp: the MCP server that coding tools (Claude Code, Codex, Cursor, ...)
-start to use this computer's %[2]s. It talks over standard input and output;
-you do not run it by hand: %[1]s agent-setup writes the tools' config.
-
-By default the tools only read: status, tables, read-only SQL, the connection
-string. --allow-writes also lets them create databases and users and apply
-migrations; deleting data still needs the person's yes.
-
-Usage: %[1]s mcp [--allow-writes]
-
-  --allow-writes        let the coding agent create databases and users and apply migrations
-`, brand.Command, brand.Product) + optDataDir() + optControlPort
-}
+func mcpHelp() string { return mcpUsage() }
 
 func migrateHelp() string {
 	return fmt.Sprintf(`%[1]s migrate: copy an existing PostgreSQL database (12 or newer: Supabase, Neon,

@@ -80,10 +80,11 @@ func readInvite(s inviteSource) (code, warning string, err error) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", "", fmt.Errorf("read the invite code: %w", err)
 		}
-		if strings.TrimSpace(line) == "" {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+		if line == "" {
 			return "", "", errNoInvite
 		}
-		return strings.TrimSpace(line), "", nil
+		return line, "", nil
 	}
 	return readAllInvite(s.Stdin, "standard input")
 }
@@ -96,7 +97,9 @@ func readAllInvite(r io.Reader, what string) (string, string, error) {
 	if len(b) > maxInviteInput {
 		return "", "", fmt.Errorf("%s is too large to be an invite code", what)
 	}
-	code := strings.TrimSpace(string(b))
+	// A UTF-8 byte order mark: Windows PowerShell 5.1 writes one before
+	// what it pipes to a program when $OutputEncoding is UTF-8.
+	code := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
 	if code == "" {
 		return "", "", errNoInvite
 	}

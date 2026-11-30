@@ -340,7 +340,7 @@ test('add a computer: witness invite shows the command and the platform rule', a
   await page.getByRole('radio', { name: /Witness/ }).check();
   await page.getByRole('button', { name: '1 day' }).click();
   await page.getByRole('button', { name: /Make an invite code/ }).click();
-  await expect(page.locator('.code pre')).toContainText('coyote witness');
+  await expect(page.locator('#paste-line pre')).toContainText('| sudo coyote witness');
   await expect(page.getByText(/Expires in 1 day|Expires in 23 hours/)).toBeVisible();
   await shot(page, 'flow-add-witness-code-1440-light');
 });
@@ -504,7 +504,7 @@ test('real agent features: hidden controls stay hidden and nothing errors', asyn
     await go(page, '/add');
     await page.getByRole('radio', { name: /Witness/ }).check();
     await page.getByRole('button', { name: /Make an invite code/ }).click();
-    await expect(page.locator('.code pre')).toContainText('coyote witness');
+    await expect(page.locator('#paste-line pre')).toContainText('| sudo coyote witness');
     await expect(page.getByRole('heading', { name: 'Invite code', exact: true })).toBeVisible();
     await expect(page.getByText(/The code itself works for a data computer or a witness/)).toBeVisible();
     // The real agent cancels invites now.

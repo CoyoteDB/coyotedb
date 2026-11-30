@@ -32,18 +32,18 @@ import (
 // and a new computer on the new version can join.
 //
 //	COYOTE_DOCKER_FROM   the release the cluster starts on
-//	                     (default coyotedb/coyote:0.1.1, pulled if missing)
+//	                     (default coyotedb/coyote:0.2.0, pulled if missing)
 //	COYOTE_DOCKER_TO     the new image (default coyote-test/coyote:next),
 //	                     built from the working tree unless
 //	                     COYOTE_DOCKER_BUILD=0
-//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.2.0-test)
+//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.0-test)
 func TestDockerUpdate(t *testing.T) {
-	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.1.1")
+	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.2.0")
 	if _, err := docker(context.Background(), "image", "inspect", from); err != nil {
 		dockerT(t, 20*time.Minute, "pull", from)
 	}
 	to := env("COYOTE_DOCKER_TO", "coyote-test/coyote:next")
-	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.2.0-test")
+	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.0-test")
 	buildImage(t, to, "COYOTE_VERSION="+toVersion, "COYOTE_IMAGE="+to)
 	fromV, toV := imageVersion(t, from), imageVersion(t, to)
 	fromPG, toPG := imagePG(t, from), imagePG(t, to)
@@ -178,13 +178,18 @@ func TestDockerUpdate(t *testing.T) {
 
 	// 1b. Mixed versions: the main computer n1 still runs the old
 	// release, both copies the new one. On a new copy the status, the
-	// control panel and `coyote mcp` work; the read-only tools, which log
-	// in as coyote_reader (D77, made only by a main computer on the new
-	// release), refuse in plain words naming n1 and read nothing.
-	if out, err := r.admin(n1, "SELECT count(*) FROM pg_roles WHERE rolname = 'coyote_reader'"); err != nil || out != "0" {
-		t.Errorf("coyote_reader on the old main computer n1: %q %v, want none yet", out, err)
+	// control panel and `coyote mcp` work. The read-only tools log in as
+	// coyote_reader (D77), which a main computer makes from 0.2.0 on. An
+	// old release from before it (0.1.x: no `coyote mcp`) has no
+	// coyote_reader yet, and the tools refuse in plain words naming n1 and
+	// read nothing. An old release that has it (0.2.0 → 0.3.0) already
+	// made it, and the tools read.
+	fromHasReader := imageHasMCP(t, from)
+	wantReaders := map[bool]string{false: "0", true: "1"}[fromHasReader]
+	if out, err := r.admin(n1, "SELECT count(*) FROM pg_roles WHERE rolname = 'coyote_reader'"); err != nil || out != wantReaders {
+		t.Errorf("coyote_reader on the old main computer n1 (%s, has coyote mcp: %v): %q %v, want count %s", fromV, fromHasReader, out, err, wantReaders)
 	}
-	r.checkNewRelease(t, n2, "n1", true)
+	r.checkNewRelease(t, n2, "n1", !fromHasReader)
 
 	// 2. The witness.
 	replace(w, "witness")
@@ -338,8 +343,9 @@ func TestDockerUpdate(t *testing.T) {
 // the verdict first), the control panel when n publishes it (sign in with
 // `coyote dashboard`'s link, the page and its status), and `coyote mcp`
 // as the Coding agents page starts it. With oldMain the main computer
-// still runs the release before: the read-only tools must refuse with
-// the plain words of D77 naming it, and read nothing. Without, they read.
+// still runs a release from before coyote_reader (0.1.x): the read-only
+// tools must refuse with the plain words of D77 naming it, and read
+// nothing. Without, they read.
 func (r *rig) checkNewRelease(t *testing.T, n node, main string, oldMain bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -386,6 +392,19 @@ func (r *rig) checkNewRelease(t *testing.T, n node, main string, oldMain bool) {
 	} else {
 		t.Logf("%s: coyote mcp read-only tool answers after the update", n.name)
 	}
+}
+
+// imageHasMCP says whether an image's coyote has `coyote mcp` (0.2.0 on,
+// D71), and with it the coyote_reader login its main computer makes (D77).
+// Asked of the program itself, not read from its version, so scratch
+// images built from the tree (test/docker/older-pg-image.sh) are right.
+func imageHasMCP(t *testing.T, img string) bool {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	// A release without it says "Unknown command" and exits 2.
+	out, _ := docker(ctx, "run", "--rm", "--entrypoint", "coyote", img, "mcp", "--help")
+	return strings.HasPrefix(out, "coyote mcp:")
 }
 
 // imagePG is the PostgreSQL release an image's coyote runs ("18.7.0").

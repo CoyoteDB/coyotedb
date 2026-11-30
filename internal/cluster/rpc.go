@@ -149,7 +149,7 @@ func (n *Node) serveRequests(s *transport.Stream, member bool) {
 	var err error
 	switch {
 	case req.Method == "join":
-		body, err = n.rpcJoin(ctx, req.Body)
+		body, err = n.rpcJoin(ctx, req.Body, joinSource(s, member))
 	case req.Method == "apply" && member:
 		body, err = n.rpcApply(ctx, req.Body)
 	case req.Method == "status" && member:

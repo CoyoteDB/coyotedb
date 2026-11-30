@@ -5,6 +5,7 @@ import { api, ApiError, errorMessage } from '../api/client';
 import type { InviteResponse, OpenInvite, Role, Status } from '../api/types';
 import * as I from '../components/icons';
 import { DockerJoinSteps } from '../components/DockerJoin';
+import { PasteLines, WitnessPlaces } from '../components/PasteLines';
 import { Busy, CodeBlock, ConfirmDialog, CopyButton, Notice, toast, useNow } from '../components/ui';
 import { hasFeature } from '../lib/features';
 import { clock, platformLabel, until } from '../lib/format';
@@ -27,7 +28,9 @@ export function AddComputer() {
   const roleBound = hasFeature(version, 'invite_role');
   const summary = status ? summarize(status) : null;
   const recommendWitness = summary?.setup === 'two';
-  const [picked, setRole] = useState<Role | null>(null);
+  // "Add a witness" / "Add a second computer" on the overview link here with ?role=.
+  const asked = new URLSearchParams(location.search).get('role');
+  const [picked, setRole] = useState<Role | null>(asked === 'witness' || asked === 'data' ? asked : null);
   // Until the person picks, follow the recommendation (status may arrive after this page opens).
   const role: Role = picked ?? (recommendWitness ? 'witness' : 'data');
   const [ttl, setTtl] = useState('1h');
@@ -105,12 +108,20 @@ export function AddComputer() {
                 Witness {recommendWitness && <span class="tag">Recommended</span>}
               </span>
               <div class="c-body">
-                Holds no data; it only helps the others agree, so a copy takes over by itself. A small always-on computer, like a Raspberry Pi or a home server, is ideal.
+                Holds no data; it only helps the others agree, so a copy takes over by itself. A small always-on computer, like a mini PC or a home server, is ideal.
                 <p class="muted small">Can run any system: Windows, macOS or Linux.</p>
               </div>
             </label>
           </div>
         </fieldset>
+
+        {role === 'witness' && (
+          <div style={{ marginTop: '16px' }}>
+            <Notice kind="info" title="Where can the witness run?">
+              <WitnessPlaces />
+            </Notice>
+          </div>
+        )}
 
         {platform && role === 'data' && (
           <div style={{ marginTop: '16px' }}>
@@ -167,8 +178,24 @@ export function AddComputer() {
           </div>
 
           <hr class="divider" />
-          <h3 class="section-title">On the new computer</h3>
-          {invite.docker ? (
+          <h3 class="section-title">{invRole === 'witness' ? 'On the witness computer' : 'On the new computer'}</h3>
+          {invite.paste ? (
+            <div style={{ marginTop: '12px' }}>
+              <PasteLines paste={invite.paste} role={invRole} inDocker={!!version?.container} />
+              <details style={{ marginTop: '12px' }}>
+                <summary class="linkish">Prefer the setup page?</summary>
+                {invite.docker ? (
+                  <div style={{ marginTop: '12px' }}>
+                    <DockerJoinSteps d={invite.docker} role={invRole} />
+                  </div>
+                ) : (
+                  <p class="ink2" style={{ margin: '8px 0 0' }}>
+                    Run <code>coyote setup</code> there, choose <strong>Join with an invite code</strong>, paste the code above and pick “{invRole === 'witness' ? 'A witness' : 'A data computer'}”.
+                  </p>
+                )}
+              </details>
+            </div>
+          ) : invite.docker ? (
             <div style={{ marginTop: '12px' }}>
               <DockerJoinSteps d={invite.docker} role={invRole} />
             </div>

@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.3.0 (2026-11-30)
+
+Carries PostgreSQL 18.7, the same as 0.2.0.
+
+**New**
+- `coyote agent-setup` also sets up Antigravity, Gemini CLI, Grok Build,
+  OpenCode and VS Code (with `--tools vscode`), next to Claude Code, Codex
+  and Cursor. `coyote agent-setup --print` shows the command for any other
+  tool that speaks MCP. After writing, it gives one next step per tool.
+- The instructions for the AI also go into an existing `CLAUDE.md` and
+  into `GEMINI.md`, where those tools read them.
+- How each tool was tried: Claude Code end to end; Codex, Cursor, Gemini
+  CLI, Grok Build and OpenCode connected to the database; VS Code (1.148)
+  connected, listed the 12 tools and ran them, without an account;
+  Antigravity follows its maker's instructions and was not run.
+- For VS Code, `agent-setup --tools vscode` writes the `.mcp.json` in the
+  project folder, the file VS Code's Copilot chat reads and starts by
+  itself. Chatting needs your own Copilot sign-in.
+- Adding a computer is one paste. `coyote invite` (and `coyote invite
+  --witness`), and Add a computer in the control panel, print one line for
+  the new computer: Linux, Docker on Linux, Docker Desktop, or any computer
+  in an open window. The Linux and Docker lines also make it start again
+  after a restart. With Docker there is no address, name or port to type.
+- A new computer in Docker Desktop no longer needs its address typed in:
+  the database tells it the address it sees it at, after checking that it
+  really is that computer.
+- `coyote status` and the control panel say what to add next: a second
+  computer, then a witness ("2 minutes").
+- `coyote help witness` and the control panel say where a witness can run.
+- More than three computers are tested: 4, 5 and 7 computers with data take
+  over by themselves like 3 do, and no saved write was lost in 353,327
+  checked. With 5, a copy takes over again after a second failure; with 7,
+  after a third, as long as each comes after the last takeover finished
+  (about half a minute). If the main computer and a copy stop at the same
+  moment, the database waits for one of them, with every saved write.
+- `coyote invite --code-only` prints just the code, for scripts.
+- A database takes at most 9 computers with data. A 10th is refused at
+  once with a plain message (and `coyote invite` says so before making a
+  code); a witness can still be added.
+
+**Fixed**
+- A computer the database cannot reach (firewall, wrong address) is now
+  refused in about 5 seconds with what to fix, and the same code still
+  works. Before, it was let in and its `join` never finished.
+- `coyote join` or `coyote witness` with a code, while `coyote setup` (or
+  the Docker image) was waiting, said "Nothing to do". It now joins.
+- When a new computer cannot copy the data, the message now says why
+  (before: only "pg_basebackup failed").
+- "No copy is safe to take over" now names the copies that may have the
+  newest writes and says that starting them also brings the database
+  back.
+- "Needs attention" names every copy that is not responding, not just
+  the first.
+- A settings file `agent-setup` cannot edit (for example one with
+  comments) no longer stops the other tools from being set up; it is
+  listed as skipped with what to do by hand.
+- The `inspect_schema` tool no longer reports 0 rows for a new table
+  PostgreSQL has not counted yet.
+
+**Updating from 0.2.0**
+- One computer at a time, copies first, then the witness, a switch-over,
+  then the old main computer: docker/README.md, "Updating to a new
+  version". The database stays up and no saved write is lost.
+- New computers can join while some computers still run 0.2.0. A new
+  computer that gives no address (Docker Desktop) may then be told to add
+  `--advertise`; with it, it joins.
+- The limit of 9 computers with data is enforced once the computer that
+  leads the database runs 0.3.0.
+- Scripts that read the code out of the plain `coyote invite` text: use
+  `coyote invite --code-only` (the text changed).
+
 ## 0.2.0 (2026-11-27)
 
 Carries PostgreSQL 18.7, the same as 0.1.1.

@@ -100,6 +100,8 @@ for (const theme of THEMES) {
     await expect(page.locator('pre', { hasText: /^\$ coyote agent-setup --allow-writes$/ })).toBeVisible();
     await expect(page.locator('pre', { hasText: /^\$ coyote agent-setup --remove$/ })).toBeVisible();
     await expect(page.getByText('Claude Code', { exact: true })).toBeVisible();
+    for (const tool of ['Antigravity', 'Gemini CLI', 'Grok Build', 'OpenCode', 'VS Code (Copilot)']) await expect(page.getByText(tool, { exact: true })).toBeVisible();
+    await expect(page.getByText(/Another tool\? Run coyote agent-setup --print: it shows the command and arguments/)).toBeVisible();
     await expect(page.getByText(/key/i).filter({ hasText: /API key|Make a key|Revoke/ })).toHaveCount(0);
     await page.waitForLoadState('networkidle');
     expect(agentCalls).toEqual([]);
@@ -116,6 +118,7 @@ test('in Docker: the agents page gives the docker form, Settings says the contai
   await signIn(page, '/agents');
   await expect(page.locator('pre', { hasText: /^\$ claude mcp add coyotedb -- docker exec -i coyote coyote mcp$/ })).toBeVisible();
   await expect(page.getByText('CoyoteDB runs in Docker here')).toBeVisible();
+  await expect(page.getByText(/^For other tools, delete the coyotedb server from their MCP settings\.$/)).toBeVisible();
   await axe(page, 'agents docker');
   await shot(page, 'ease-agents-docker-1440-light');
   await go(page, '/settings');

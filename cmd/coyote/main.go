@@ -271,14 +271,13 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 			adv = append(adv, a)
 		}
 	}
+	listenNote := "" // said only when this command runs the program itself
 	if *dashListen == "" {
 		// The image's COYOTE_DASHBOARD_LISTEN (D68): used only inside a
 		// container on its own network, where the host reaches the port
 		// through -p 127.0.0.1:7480:7480.
-		l, note := agent.ContainerDashboardListen(os.Getenv(agent.DashboardListenEnv), *ctlPort, netdetect.Container, agent.LocalAddrs)
-		if note != "" {
-			fmt.Fprintln(stderr, note)
-		}
+		var l string
+		l, listenNote = agent.ContainerDashboardListen(os.Getenv(agent.DashboardListenEnv), *ctlPort, netdetect.Container, agent.LocalAddrs)
 		*dashListen = l
 	}
 	if *dashListen != "" {
@@ -306,9 +305,19 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
+	if code != "" {
+		// A program already waits for its setup page here (coyote setup,
+		// the Docker image): give it the code instead (handover.go).
+		if rc, ok := handToSetupPage(node, handoverReq{cmd: cmd, code: code, name: *name, advertise: adv, mixed: *allowMixed}, stdout, stderr); ok {
+			return rc
+		}
+	}
 	if msg, ok := alreadyRunning(node, cmd); ok {
 		fmt.Fprintln(stdout, msg)
 		return 0
+	}
+	if listenNote != "" {
+		fmt.Fprintln(stderr, listenNote)
 	}
 	if err := node.Prepare(); err != nil {
 		fmt.Fprintf(stderr, "Error: could not create the data folder %s: %v\n%s\n", node.StateDir, err, prepareHint(node.StateDir, err))
@@ -452,8 +461,14 @@ func cmdInvite(args []string, stdout, stderr io.Writer) int {
 	dataDir := dataDirFlag(fs)
 	ctlPort := controlPortFlag(fs)
 	ttlText := fs.String("ttl", "1h", "how long the code stays valid: 30m, 24h or 7d (it works once)")
+	witness := fs.Bool("witness", false, "the code is for a witness (it holds no data; it only helps the others agree)")
 	asJSON := fs.Bool("json", false, "print JSON")
+	codeOnly := fs.Bool("code-only", false, "print only the code and a newline, for scripts (send it on through a pipe or a file, never as a command's argument)")
 	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
+		return 2
+	}
+	if *codeOnly && *asJSON {
+		fmt.Fprintln(stderr, "Use --code-only or --json, not both.")
 		return 2
 	}
 	ttl, err := parseTTL(*ttlText)
@@ -467,31 +482,101 @@ func cmdInvite(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	var r agent.InviteResponse
-	if err := c.Do(ctx, http.MethodPost, "/invites", agent.InviteRequest{TTL: ttl.String()}, &r); err != nil {
+	role := string(cluster.RoleData)
+	if *witness {
+		role = string(cluster.RoleWitness)
+	}
+	var r agent.DashInviteResponse
+	if err := c.Do(ctx, http.MethodPost, "/invites", agent.DashInviteRequest{TTL: ttl.String(), Role: role}, &r); err != nil {
+		var ae *control.APIError
+		if errors.As(err, &ae) && ae.Code == cluster.ErrDataFull.Code {
+			// No code for a data computer beyond the most supported (D83).
+			fmt.Fprintf(stderr, "%s\nFor a witness: %s invite --witness\n", upperFirst(ae.Message), brand.Command)
+			return 1
+		}
 		return apiFail(stderr, node, err)
 	}
 	if *asJSON {
 		return printJSON(stdout, r)
 	}
-	fmt.Fprintf(stdout, "Invite code (works once, valid until %s):\n\n", r.Expires.Local().Format("15:04 Mon 2 Jan"))
-	fmt.Fprintln(stdout, r.Code)
-	if _, ok := netdetect.Container(); ok {
-		// This node runs in a container: the next machine most likely
-		// runs the same image (D68).
-		d := agent.DockerJoinFor("data", "")
-		w := agent.DockerJoinFor("witness", "")
-		fmt.Fprintf(stdout, "\nOn the new computer, start CoyoteDB in Docker with its setup page:\n\n  %s\n\n"+
-			"then `%s` shows a sign-in link: open it in a browser on that computer, choose Join and paste the code.\n"+
-			"A witness (it holds no data; it only helps the others agree) needs no port 5432: %s\n\n"+
-			"Or without the page (replace PASTE-THE-CODE, NAME and ADDRESS, that computer's LAN or Tailscale address):\n\n  %s\n\n"+
-			"  witness: %s\n", d.SetupCommand, d.LinkCommand, w.SetupCommand, d.CLICommand, w.CLICommand)
+	if *codeOnly {
+		// For scripts such as docker/docker-compose.yml: the code on a
+		// line of its own, nothing else (D50: it goes on through a pipe or
+		// a file, never onto a command line).
+		fmt.Fprintln(stdout, r.Code)
 		return 0
 	}
-	fmt.Fprintf(stdout, "\nOn the new computer run `%s join` and paste the code when it asks.\n", brand.Command)
-	fmt.Fprintf(stdout, "Or, on a small extra computer, `%s witness`: it holds no data; it only helps the others agree.\n", brand.Command)
-	fmt.Fprintln(stdout, "Linux is the recommended system for data computers; macOS and Windows work too.")
+	_, inContainer := netdetect.Container()
+	printInvite(stdout, r, role, inContainer)
 	return 0
+}
+
+// printInvite is `coyote invite`'s answer: one line to paste on the new
+// computer for each kind of computer, the code in it through a pipe (never
+// as a command's argument, D50), and the code alone for the setup page.
+func printInvite(w io.Writer, r agent.DashInviteResponse, role string, inContainer bool) {
+	cmd := brand.Command
+	what, does := "a data computer", "It joins, copies the data, and starts again by itself after a restart (all but the window-only line)."
+	if role == string(cluster.RoleWitness) {
+		what, does = "a witness", "It joins, and starts again by itself after a restart (all but the window-only line)."
+	}
+	fmt.Fprintf(w, "Invite code for %s. It works once, until %s.\n\n", what, r.Expires.Local().Format("15:04 Mon 2 Jan"))
+	p := r.Paste
+	if p == nil { // an older agent: the code and the command, as before
+		fmt.Fprintf(w, "%s\n\nOn the new computer run `%s %s` and paste the code when it asks.\n", r.Code, cmd, map[bool]string{true: "witness", false: "join"}[role == string(cluster.RoleWitness)])
+		return
+	}
+	where := "the new computer"
+	if role == string(cluster.RoleWitness) {
+		where = "the witness computer"
+	}
+	fmt.Fprintf(w, "On %s, paste the line that fits it. %s\n", where, does)
+	docker := func() {
+		fmt.Fprintf(w, "\nLinux with Docker (a server, a small always-on computer, a rented server):\n  %s\n", p.Docker)
+	}
+	if inContainer {
+		docker()
+	}
+	fmt.Fprintf(w, "\nLinux:\n  %s\n", p.Service)
+	fmt.Fprintf(w, "  (On a Mac or Windows: use the Docker Desktop line, or the window-only line below.)\n")
+	if !inContainer {
+		docker()
+	}
+	if p.DockerDesktop != "" {
+		fmt.Fprintf(w, "\nDocker Desktop (in the Mac Terminal, or PowerShell on Windows; not cmd):\n  %s\n", p.DockerDesktop)
+	}
+	fmt.Fprintf(w, "\nMac, Windows or Linux, in that window only (Terminal, PowerShell or cmd; no administrator rights needed):\n  %s\n", p.Window)
+	fmt.Fprintf(w, "  It stops when the window closes. On a Mac or Windows, the Docker Desktop line is the way to have it start again by itself.\n")
+	fmt.Fprintf(w, "\nThe code alone, for the setup page (%s setup, Join with an invite code):\n  %s\n", cmd, r.Code)
+	if role == string(cluster.RoleWitness) {
+		fmt.Fprintf(w, "\nA witness holds no data; it only helps the others agree. Where it can run: %s help witness\n", cmd)
+		return
+	}
+	fmt.Fprintln(w)
+	if r.Platform != nil && r.Platform.OS != "" {
+		fmt.Fprintf(w, "Data computers must all be the same kind; yours run %s. A witness can be any kind.\n", platformWords(*r.Platform))
+	}
+	fmt.Fprintf(w, "For a witness instead: %s invite --witness\n", cmd)
+}
+
+// platformWords is a system in words, as the control panel says it
+// (dashboard/src/lib/format.ts platformLabel).
+func platformWords(p agent.PlatformView) string {
+	if p.OS == "darwin" && p.Arch == "arm64" {
+		return "macOS on Apple silicon"
+	}
+	if p.OS == "darwin" && p.Arch == "amd64" {
+		return "macOS on Intel"
+	}
+	os := map[string]string{"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[p.OS]
+	if os == "" {
+		os = p.OS
+	}
+	arch := map[string]string{"amd64": "Intel/AMD 64-bit", "arm64": "ARM 64-bit", "386": "Intel 32-bit"}[p.Arch]
+	if arch == "" {
+		arch = p.Arch
+	}
+	return os + " on " + arch
 }
 
 func printJSON(w io.Writer, v any) int {

@@ -63,6 +63,11 @@ type DashHealth struct {
 	DegradeInMS        *int64      `json:"degrade_in_ms,omitempty"`
 	Switching          *Switching  `json:"switching"`
 	Promote            PromoteInfo `json:"promote"`
+	// FailoverWaitingFor (failover_code no_eligible_copy only): the copies
+	// that may hold the newest saved writes and do not answer, which the
+	// takeover waits for (rule 2). Empty for the code's other causes, and
+	// from a leader of an older version.
+	FailoverWaitingFor []string `json:"failover_waiting_for,omitempty"`
 }
 
 // Switching is a switch-over or failover in progress.
@@ -213,6 +218,13 @@ func extendHealth(st cluster.State, s Status, planned *Switching, now time.Time)
 	twoNodes := data == 2 && witnesses == 0
 	c := s.Controller
 	h.FailoverCode = failoverCode(st, s)
+	if h.FailoverCode == "no_eligible_copy" && c != nil {
+		for _, name := range c.View.FailoverWaitingFor {
+			if name != s.Cluster.PrimaryName {
+				h.FailoverWaitingFor = append(h.FailoverWaitingFor, name)
+			}
+		}
+	}
 	if c != nil && c.View.WritesWaiting {
 		h.WritesBlocked = true
 		if c.View.WritesWaitingFor > 0 {

@@ -7,6 +7,7 @@ const CODES = [
   'secret_unknown', 'secret_used', 'secret_expired', 'duplicate_name', 'platform_mismatch', 'mixed_os_off', 'mixed_os_blocked',
   'mixed_os_not_ready', 'joiner_too_old', 'wrong_cluster', 'unreachable', 'port_in_use', 'disk_full', 'unfinished_join', 'failed',
   'not_invite', 'invite_corrupt', 'invite_expired', 'invite_version', 'bad_request', 'already_set_up', 'not_yet_available', 'unreachable_agent',
+  'data_full',
 ];
 const CLI_WORDS = /--[a-z]|`/;
 
@@ -41,6 +42,24 @@ describe('setup failures', () => {
     expect(failActions('mixed_os_off', 'join', 'witness')).toEqual([]);
     expect(failActions('secret_used', 'join', 'data')).toEqual([]);
     expect(failActions('mixed_os_off', 'create', 'data')).toEqual([]);
+    expect(failActions('data_full', 'join', 'data')).toEqual(['witness']);
+  });
+
+  it('the database already has the most data computers: the count, the code still works, a witness can join', () => {
+    const error =
+      'This database already has 9 computers with data, the most it supports; a witness can still be added. Nothing was changed, and the invite code still works for a witness (it holds no data; it only helps the others agree): run `coyote witness` with it.';
+    expect(explainError({ code: 'data_full', error })).toBe(
+      'This database already has 9 computers with data, the most it supports. Nothing changed, and the invite code still works for a witness, which holds no data and only helps the others agree.',
+    );
+  });
+
+  it('the database could not reach this computer: the address it tried, the port, the code still works, back to the address step', () => {
+    const t = explainError({ code: 'joiner_unreachable', error: 'x', details: { advertised: ['192.168.1.20:7481'] } });
+    expect(t).toMatch(/^Your database could not reach this computer at 192\.168\.1\.20:7481, so it did not let it join\./);
+    expect(t).toMatch(/the invite code still works/);
+    expect(t).toMatch(/lets port 7481 in/);
+    expect(t).toMatch(/Then try again\.$/);
+    expect(retryStage('joiner_unreachable', 'join', true)).toBe('address');
   });
 
   it('"Try again" goes back to the input that needs changing', () => {

@@ -412,6 +412,17 @@ func setupError(err error) (code, msg string, details map[string]any) {
 	}
 	var ce *cluster.Error
 	switch {
+	case errors.Is(err, cluster.ErrJoinerUnreachable):
+		code = cluster.ErrJoinerUnreachable.Code
+		d := clusterDetail(err)
+		if i := strings.Index(d, "; it answers at "); i >= 0 {
+			d = d[:i]
+		}
+		advertised := []string{}
+		if rest, ok := strings.CutPrefix(d, "it tried "); ok && rest != "" {
+			advertised = strings.Split(rest, ", ")
+		}
+		details = map[string]any{"advertised": advertised}
 	case errors.As(err, &ce):
 		code = ce.Code
 	case errors.Is(err, invite.ErrNotInvite):

@@ -171,3 +171,14 @@ func containerAddressCheck(listen string, adv []string, inContainer func() (stri
 			"Give the address other computers should use with --advertise HOST:%s (or set %sADVERTISE=HOST:%s), and publish that port from the container (for example docker run -p %s:%s ...).",
 		kind, strings.Join(private, ", "), port, brand.EnvPrefix, port, port, port)}
 }
+
+// listensEverywhere: listen is on all interfaces (0.0.0.0 or [::]), so the
+// computer answers at whatever address the others reach it by.
+func listensEverywhere(listen string) bool {
+	h, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.IsUnspecified()
+}

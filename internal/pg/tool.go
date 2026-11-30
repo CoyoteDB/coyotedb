@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
+
+	"coyotedb.com/coyote/internal/brand"
 )
 
 // toolSpec is one run of a Postgres program that touches a data dir
@@ -148,4 +151,61 @@ func (l *lineLog) tail() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return strings.Join(l.last, "\n")
+}
+
+// secretKV matches a password or secret given as key=value or
+// "key: value" in a tool's output.
+var secretKV = regexp.MustCompile(`(?i)\b(password|passwd|secret)(\s*[=:]\s*)('[^']*'|"[^"]*"|\S+)`)
+
+// inviteCodeLike matches an invite code (the program's name, a dash, then
+// base32).
+var inviteCodeLike = regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(brand.Command) + `-[a-z2-7]{16,}`)
+
+// toolPrefix is "pg_basebackup: error: " and the like.
+var toolPrefix = regexp.MustCompile(`^[A-Za-z0-9_.-]+: (error|fatal): `)
+
+// toolErrorLine picks the line of a tool's output tail (runTool's) that
+// says why it failed, for a one-line message: the first line with
+// "error:" or "FATAL:" that is not only a consequence of another (the
+// server ending another connection of the same run), without the
+// program's name and "error:" in front. "" when there is none. Our tools
+// read passwords from a passfile, never from the command line, and no
+// invite code reaches them; anything that looks like either is masked
+// all the same.
+func toolErrorLine(tail string) string {
+	var lines []string
+	for _, l := range strings.Split(tail, "\n") {
+		if strings.Contains(l, "error:") || strings.Contains(l, "FATAL:") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	l := lines[0]
+	for _, c := range lines {
+		if !consequenceLine(c) {
+			l = c
+			break
+		}
+	}
+	l = strings.Join(strings.Fields(l), " ")
+	l = toolPrefix.ReplaceAllString(l, "")
+	l = secretKV.ReplaceAllString(l, "$1$2***")
+	l = inviteCodeLike.ReplaceAllString(l, "***")
+	if r := []rune(l); len(r) > 300 {
+		l = string(r[:300]) + "…"
+	}
+	return l
+}
+
+// consequenceLine: an error that only follows another one of the same run
+// (the server ending the run's other connection), never its cause.
+func consequenceLine(l string) bool {
+	for _, s := range []string{"terminating connection due to administrator command", "server closed the connection unexpectedly", "child process exited", "background process terminated unexpectedly"} {
+		if strings.Contains(l, s) {
+			return true
+		}
+	}
+	return false
 }

@@ -575,19 +575,28 @@ func (c *Cluster) Strays() []string {
 // until every copy is in the sync set and streaming.
 func (c *Cluster) Form() {
 	first := c.Nodes[0]
+	upAt := time.Now()
 	first.launchReady("up", "", "Keep this window open: closing it (or Ctrl-C) stops", 10*time.Minute, c.FormEnv...)
 	s, err := pg.ReadSecretsFile(filepath.Join(first.Dir, "cluster.secrets"))
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	c.pw = s.Superuser
+	firstReady := time.Since(upAt)
+	c.Log.Event("formed: %s ready %s after its launch", first.Name, firstReady.Round(10*time.Millisecond))
 	for _, n := range c.Nodes[1:] {
 		if slices.Contains(c.late, n.Name) {
 			continue
 		}
+		t0 := time.Now()
 		c.Join(n, c.FormEnv...)
+		c.Log.Event("formed: %s joined (ready banner) in %s", n.Name, time.Since(t0).Round(10*time.Millisecond))
+		c.t.Logf("formed: %s joined (ready banner) in %s", n.Name, time.Since(t0).Round(10*time.Millisecond))
 	}
+	t0 := time.Now()
 	c.WaitHealthy(3 * time.Minute)
+	c.Log.Event("formed: healthy %s after the last join", time.Since(t0).Round(10*time.Millisecond))
+	c.t.Logf("formed: first node ready in %s; healthy %s after the last join", firstReady.Round(10*time.Millisecond), time.Since(t0).Round(10*time.Millisecond))
 	if c.ViaProxy {
 		c.loadApp()
 		c.db = pg.AppDatabase

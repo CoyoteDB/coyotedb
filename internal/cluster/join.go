@@ -49,6 +49,15 @@ type joinRequest struct {
 	// it to the cluster's table before admitting the joiner, once the
 	// table exists, so a computer on a newer release can join.
 	PGBuild *PGBuild `json:"pg_build,omitempty"`
+	// AddrProof: the joiner answers the address proof on its listener
+	// while this request is out (join_reach.go). ListenPort is that
+	// listener's port. Older leaders ignore both.
+	AddrProof  bool `json:"addr_proof,omitempty"`
+	ListenPort int  `json:"listen_port,omitempty"`
+	// SeenFrom is the joiner's source address as the first member saw
+	// it; set by that member (never taken from the joiner), and carried
+	// when it forwards the request to the leader.
+	SeenFrom string `json:"seen_from,omitempty"`
 }
 
 // JoinProtocol versions what a member's program must understand. 2 (D37):
@@ -305,7 +314,7 @@ func joinAttempt(ctx context.Context, cfg Config, p *joinPending) (*Node, error)
 	if err != nil {
 		return nil, err
 	}
-	ln, addrs, err := listen(&cfg)
+	ln, addrs, err := joinListen(&cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -323,7 +332,10 @@ func joinAttempt(ctx context.Context, cfg Config, p *joinPending) (*Node, error)
 	if b, ok := cfg.PGBuilds[cfg.Platform.PGBuildSHA]; ok && p.Role == RoleData {
 		req.PGBuild = &b
 	}
+	prover, proves := startAddrProof(ln, key)
+	req.AddrProof, req.ListenPort = proves, listenPort(ln)
 	resp, err := joinVia(ctx, inv, req, cfg.Timing, cfg.transportTiming())
+	prover.stop()
 	if err != nil {
 		ln.Close()
 		if !definitive(err) {
@@ -436,10 +448,15 @@ func orderSeeds(ctx context.Context, seeds []string, tt transport.Timing) []stri
 	return out
 }
 
-func (n *Node) rpcJoin(ctx context.Context, raw json.RawMessage) (any, error) {
+// rpcJoin answers a join; from is the joiner's source address when it
+// came straight from the joiner ("" when a member forwards it).
+func (n *Node) rpcJoin(ctx context.Context, raw json.RawMessage, from string) (any, error) {
 	var req joinRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return nil, err
+	}
+	if from != "" {
+		req.SeenFrom = from
 	}
 	if n.IsLeader() {
 		need := joinProtocolMixed
@@ -462,6 +479,16 @@ func (n *Node) rpcJoin(ctx context.Context, raw json.RawMessage) (any, error) {
 			req.Member.Platform = Platform{OS: req.Member.Platform.OS, Arch: req.Member.Platform.Arch, PGBuildSHA: req.Member.Platform.PGBuildSHA}
 			req.AllowMixedOS = false
 		}
+		// Before anything is written or checked over the network: a
+		// data joiner beyond the most the cluster supports (D83).
+		if err := n.checkDataCap(req); err != nil {
+			return nil, err
+		}
+		// Before anything is written for this joiner (its build, the
+		// mixed-system check): a joiner nobody can reach changes nothing.
+		if err := n.checkJoinerReachable(ctx, req); err != nil {
+			return nil, err
+		}
 		if err := n.registerJoinerBuild(ctx, req); err != nil {
 			return nil, err
 		}
@@ -483,6 +510,41 @@ func (n *Node) rpcJoin(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return resp, nil
+}
+
+// checkDataCap refuses a data joiner when the cluster already has
+// Config.MaxDataMembers data members (ErrDataFull, D83). Only a joiner
+// with a valid, unused invite is told: any other request is left to
+// admit, which refuses it with its own words. A retry of a join that
+// already committed (the joiner is a member) is never refused here.
+// Members being removed still count: their database may still hold a
+// replication connection on the main node.
+func (n *Node) checkDataCap(req joinRequest) error {
+	limit := n.cfg.MaxDataMembers
+	if limit <= 0 || req.Member.Role != RoleData {
+		return nil
+	}
+	st := n.fsm.State()
+	if _, ok := st.Members[req.Member.ID]; ok {
+		return nil
+	}
+	if req.ClusterID != st.ClusterID || len(req.Secret) != 32 || checkSecret(&st, hashSecret(req.Secret), n.now()) != nil {
+		return nil
+	}
+	if have := len(st.DataMembers()); have >= limit {
+		return &Error{Code: ErrDataFull.Code, Msg: DataFullText(have, limit)}
+	}
+	return nil
+}
+
+// DataFullText is ErrDataFull's message for a cluster with have data
+// members and a limit of limit: plain words, one sentence without a
+// final period, shown as is (an older joiner prints it inside its own).
+func DataFullText(have, limit int) string {
+	if have > limit {
+		return fmt.Sprintf("This database already has %d computers with data, and it supports at most %d; a witness can still be added", have, limit)
+	}
+	return fmt.Sprintf("This database already has %d computers with data, the most it supports; a witness can still be added", have)
 }
 
 // admit validates a join on the leader, signs the certificate and adds the

@@ -29,6 +29,8 @@ type Run struct {
 	// problems found by the scenario that must not stop the run before
 	// the final Check (it is the main evidence); reported with its own.
 	problems []string
+	// Formed: from the first node's launch until the cluster was healthy.
+	Formed time.Duration
 }
 
 // Problem records a scenario finding and lets the run go on to Check.
@@ -105,7 +107,10 @@ func runScenario(t *testing.T, sc Scenario, seed uint64) *Verdict {
 	if sc.Prepare != nil {
 		sc.Prepare(c)
 	}
+	formStart := time.Now()
 	c.Form()
+	r.Formed = time.Since(formStart)
+	log.Event("formed %s in %s", sc.Topo, r.Formed.Round(10*time.Millisecond))
 	r.startEpoch = c.Epoch()
 	r.W = StartWorkload(c, seed)
 	r.Let(3 * time.Second)

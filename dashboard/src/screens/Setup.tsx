@@ -8,6 +8,7 @@ import { api, ApiError, errorCode, errorMessage } from '../api/client';
 import type { Address, Addresses, ApiErrorBody, Connection, InviteCheck, InviteResponse, NodeInfo, Platform, Role, Setup as SetupT, Step } from '../api/types';
 import * as I from '../components/icons';
 import { DockerJoinSteps } from '../components/DockerJoin';
+import { PasteLines } from '../components/PasteLines';
 import { KeepRunning } from '../components/KeepRunning';
 import { Busy, CodeBlock, CopyButton, Eyebrow, Logo, Notice, useNow } from '../components/ui';
 import { hasFeature } from '../lib/features';
@@ -967,7 +968,9 @@ function Success({ op, role, backups }: { op: 'create' | 'join'; role: Role; bac
                   Works once · expires {until(invite.expires, now)} ({clock(invite.expires, now)})
                 </span>
               </div>
-              {invite.docker ? (
+              {invite.paste ? (
+                <PasteLines paste={invite.paste} role={invite.role ?? 'data'} inDocker={!!container} />
+              ) : invite.docker ? (
                 <DockerJoinSteps d={invite.docker} role={invite.role ?? 'data'} />
               ) : (
                 <>

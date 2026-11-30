@@ -109,6 +109,13 @@ type Config struct {
 	// sha256; pg.KnownBuilds). A joining data node sends the entry for its
 	// own build. Nil: none sent.
 	PGBuilds map[string]PGBuild
+	// MaxDataMembers, if above 0, is the most data members the cluster
+	// may have: as the leader, this node refuses a data joiner beyond it
+	// (ErrDataFull) before anything is written. Witnesses do not count.
+	// The agent sets pg.MaxDataNodes (D83). It is the leader's own check,
+	// not a state machine rule, so members of different versions never
+	// disagree on a Raft entry.
+	MaxDataMembers int
 
 	// wrapStable (tests only) wraps the Raft stable store, under
 	// guardedStable, to fail its writes like a broken disk.

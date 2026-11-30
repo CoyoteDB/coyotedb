@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,11 +104,23 @@ func TestDecideTable(t *testing.T) {
 			if !strings.Contains(p.View.FailoverBlocked, "may be missing writes") {
 				t.Fatalf("blocked %q", p.View.FailoverBlocked)
 			}
+			if p.View.FailoverWaitingFor != nil {
+				t.Fatalf("waiting for %v (another cause)", p.View.FailoverWaitingFor)
+			}
 		}},
 		{name: "rule 2: too few copies reachable (k=1 of 2 needs both)", w: newWorld(3, false).primaryGone().member("n3", down), kind: ActNone,
 			check: func(t *testing.T, p Plan) {
 				if !strings.Contains(p.View.FailoverBlocked, "Only 1 of the copies") {
 					t.Fatalf("blocked %q", p.View.FailoverBlocked)
+				}
+				if !slices.Equal(p.View.FailoverWaitingFor, []string{"node-n3"}) {
+					t.Fatalf("waiting for %v", p.View.FailoverWaitingFor)
+				}
+			}},
+		{name: "rule 2: five nodes, two copies gone: both named", w: newWorld(5, false).primaryGone().member("n2", down).member("n4", down), kind: ActNone,
+			check: func(t *testing.T, p Plan) {
+				if !slices.Equal(p.View.FailoverWaitingFor, []string{"node-n2", "node-n4"}) {
+					t.Fatalf("waiting for %v", p.View.FailoverWaitingFor)
 				}
 			}},
 		{name: "rule 2: five nodes, k=2, one down still blocks (D42: Raft's K is not Postgres' count)", w: func() *world {

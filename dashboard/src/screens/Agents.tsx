@@ -14,8 +14,13 @@ import { Later } from './Backups';
 const TOOLS: { name: string; file: string; note: string }[] = [
   { name: 'Claude Code', file: '.mcp.json', note: 'asks you once to allow it' },
   { name: 'Codex', file: '.codex/config.toml', note: 'read in projects Codex trusts' },
-  { name: 'Cursor', file: '.cursor/mcp.json', note: '' },
-  { name: 'Other agents', file: 'AGENTS.md', note: 'a short block on how to use the database' },
+  { name: 'Cursor', file: '.cursor/mcp.json', note: 'turn it on when Cursor asks' },
+  { name: 'Antigravity', file: '.agents/mcp_config.json', note: '' },
+  { name: 'Gemini CLI', file: '.gemini/settings.json', note: 'read in folders Gemini trusts' },
+  { name: 'Grok Build', file: '.grok/config.toml', note: 'read in folders Grok trusts' },
+  { name: 'OpenCode', file: 'opencode.json', note: 'OpenCode 2 or newer' },
+  { name: 'VS Code (Copilot)', file: '.mcp.json', note: 'the same file as Claude Code; with --tools vscode' },
+  { name: 'Instructions', file: 'AGENTS.md', note: 'also CLAUDE.md or GEMINI.md where those tools read it' },
 ];
 
 /** The container name of the Docker commands this program prints (container.go dockerJoin). */
@@ -96,6 +101,9 @@ function OnComputer({ head }: { head: ComponentChildren }) {
         <p class="muted small" style={{ marginBottom: 0 }}>
           Only CoyoteDB’s own entry in each file is written; the rest stays as it is. No password or connection string goes into them.
         </p>
+        <p class="muted small" style={{ marginBottom: 0 }}>
+          Another tool? Run <code>coyote agent-setup --print</code>: it shows the command and arguments to give any tool that speaks MCP.
+        </p>
       </Step>
 
       <Step n={4} title="Undo">
@@ -169,7 +177,7 @@ function InDocker({ head }: { head: ComponentChildren }) {
         <p class="ink2">For Claude Code:</p>
         <Cmd code="claude mcp remove coyotedb" />
         <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
-          For Codex, Cursor and other tools, delete the <code>coyotedb</code> server from their MCP settings.
+          For other tools, delete the <code>coyotedb</code> server from their MCP settings.
         </p>
       </Step>
     </>

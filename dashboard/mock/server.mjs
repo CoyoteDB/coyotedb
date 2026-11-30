@@ -44,6 +44,8 @@ const REAL_FEATURES = {
   invite_probe: true,
   invite_role: false,
   invite_cancel: true,
+  invite_paste: true, // POST /v1/invites `paste`: one line per kind of computer (easy add)
+  setup_handover: true, // `coyote join`/`witness` hand their code to a waiting setup page
   rename: false,
   forced_promote: false,
   cluster_name: false,

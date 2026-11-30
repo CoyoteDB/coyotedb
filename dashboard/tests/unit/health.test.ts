@@ -96,9 +96,25 @@ describe('status sentence for every scenario preset', () => {
   });
 
   it('recommends the next setup only when healthy', () => {
-    expect(summarize(scenarioStatus('single'), now).actions).toEqual([{ label: 'Add a computer', to: '/add' }]);
-    expect(summarize(scenarioStatus('two-healthy'), now).actions).toEqual([{ label: 'Add a witness', to: '/add' }]);
+    expect(summarize(scenarioStatus('single'), now).actions).toEqual([{ label: 'Add a second computer', to: '/add?role=data' }]);
+    expect(summarize(scenarioStatus('two-healthy'), now).actions).toEqual([{ label: 'Add a witness (2 minutes)', to: '/add?role=witness' }]);
+    expect(summarize(scenarioStatus('two-witness'), now).actions).toEqual([]);
     expect(summarize(scenarioStatus('three-healthy'), now).actions).toEqual([]);
+  });
+
+  it('the path to "stays up by itself": 1, 2, 2 + a witness, 3 computers (easy add)', () => {
+    const one = summarize(scenarioStatus('single'), now);
+    expect(one.details).toEqual(['If node-a stops, the database stops until it is back.']);
+    const two = summarize(scenarioStatus('two-healthy'), now);
+    expect(two.details).toEqual(['If node-a, the main computer, stops, the database waits until it is back. Add a witness and the copy takes over by itself.']);
+    expect(two.protection.kind).toBe('waits');
+    const tw = summarize(scenarioStatus('two-witness'), now);
+    expect(tw.details).toEqual([]);
+    expect(tw.sentence).toMatch(/takes over by itself\.$/);
+    expect(tw.protection.kind).toBe('automatic');
+    const three = summarize(scenarioStatus('three-healthy'), now);
+    expect(three.details).toEqual([]);
+    expect(three.sentence).toMatch(/another takes over by itself\.$/);
   });
 });
 
@@ -117,6 +133,69 @@ describe('edge cases', () => {
     const st = clone(scenarioStatus('three-healthy'));
     st.nodes[2]!.reachable = false;
     expect(summarize(st, now).sentence).toBe('node-c is not responding. Your data is still on 2 computers.');
+  });
+
+  // Findings P2 and P3 of the many-computers test report: the
+  // same words as `coyote status` (internal/agent/verdict_many_test.go).
+  const five = () => {
+    const st = clone(scenarioStatus('three-healthy'));
+    for (const name of ['node-d', 'node-e']) {
+      const n = clone(st.nodes[2]!);
+      n.id = 'id-' + name;
+      n.name = name;
+      st.nodes.push(n);
+    }
+    return st;
+  };
+  const after = '; the database starts again by itself, with every saved write.';
+  const mainAndCopiesOff = (waiting: string[], answering: string[] = []) => {
+    const st = five();
+    st.nodes[0]!.this = false;
+    st.nodes[1]!.this = true;
+    for (const n of st.nodes) if (n.name === 'node-a' || (waiting.includes(n.name) && !answering.includes(n.name))) n.reachable = false;
+    st.health.failover_code = 'no_eligible_copy';
+    st.health.failover_waiting_for = waiting;
+    return summarize(st, now);
+  };
+
+  it('P2: the main computer and the copies a takeover waits for are named', () => {
+    let s = mainAndCopiesOff(['node-c']);
+    expect(s.tone).toBe('down');
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, and node-c, a copy that may have the newest saved writes, is not responding either.');
+    expect(s.details[0]).toBe('Start node-a or node-c again (or check their network)' + after);
+    s = mainAndCopiesOff(['node-c', 'node-e']);
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, and node-c and node-e, copies that may have the newest saved writes, are not responding either.');
+    expect(s.details[0]).toBe('Start node-a again, or both node-c and node-e (or check their network)' + after);
+    s = mainAndCopiesOff(['node-c', 'node-d', 'node-e']);
+    expect(s.details[0]).toBe('Start node-a again, or all of node-c, node-d and node-e (or check their network)' + after);
+    s = mainAndCopiesOff(['node-c'], ['node-c']);
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, and node-c, a copy that may have the newest saved writes, is not ready to take over either.');
+  });
+
+  it('P2: other causes keep words that are true for them', () => {
+    let s = mainAndCopiesOff([]);
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, and no copy can take over safely right now.');
+    const st = five();
+    st.nodes[0]!.this = false;
+    st.nodes[1]!.this = true;
+    st.nodes[0]!.reachable = false;
+    st.cluster.standby_eligible = false;
+    st.health.failover_code = 'no_eligible_copy';
+    s = summarize(st, now);
+    expect(s.sentence).toBe('node-a, the main computer, is not responding, and no copy is safe to take over.');
+    expect(s.details[0]).toMatch(/copies may be missing writes saved while it ran on one copy/);
+  });
+
+  it('P3: every copy that does not answer is named, the count stays right', () => {
+    const st = five();
+    st.nodes[2]!.reachable = false;
+    st.nodes[4]!.reachable = false;
+    let s = summarize(st, now);
+    expect(s.sentence).toBe('node-c and node-e are not responding. Your data is still on 3 computers.');
+    expect(s.details.join(' ')).not.toMatch(/not responding/);
+    st.nodes[1]!.reachable = false;
+    s = summarize(st, now);
+    expect(s.sentence).toBe('node-b, node-c and node-e are not responding. Your data is still on 2 computers.');
   });
 
   it('writes blocked in strict mode', () => {

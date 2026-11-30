@@ -63,7 +63,17 @@ Small, and nothing else:
 | 1 node | 1 | Solo. No sync replication. |
 | 2 nodes | 1 (second data node is a non-voter, D17) | Sync copy. Manual, forced promote only. See safety rule 9. |
 | 2 + witness | 3 | Automatic failover. Witness votes, runs no Postgres. |
-| 3+ nodes | 3+ | Automatic failover. |
+| 3+ nodes | one per data node and witness | Automatic failover while a majority of voters is up. Failures one after another are each taken over by itself (5: two in a row, 7: three), if each comes after the previous takeover finished (the dead node left the sync set, about one lease after the new main is healthy). |
+| 4 nodes | 4 | Survives what 3 survive (an even count adds no loss tolerance); a 2 \| 2 split stops writes. Add a witness. |
+| Most data nodes | — | 9 (`pg.MaxDataNodes`, D83): `max_wal_senders` 10 must hold N−2 streaming copies + 2 for a copy being made + 1 for a backup on the main node. The leader refuses a 10th data join (`data_full`) before anything is written; witnesses are not limited. |
+
+With k = 1 (every cluster today), a failover needs every copy in the sync set
+to answer (rule 2, D42). The main node and any copy down at the same instant,
+or a split that cuts a copy off with the main, therefore blocks failover until
+one of them is back; copies alone going down never block it. Tested with 4, 5
+and 7 data nodes, 9 formed (the cap, D83); measured by the many-computers
+chaos tests (`test/chaos/many_test.go`). Counting k above 1 is designed
+and parked (D82).
 
 ## Normal write path
 
@@ -129,6 +139,9 @@ value the cluster has not recorded before; if every address changed while
 the cluster was off, `node set-address --local NODE HOST:PORT` on each
 computer (no leader needed; kept in `peers.json` until the cluster records
 it) tells it where the others are.
+
+`no_eligible_copy` carries `health.failover_waiting_for`: the copies in R a
+rule-2 block waits for, from the leader's controller (D83).
 
 **Status problems (D66).** Every problem in a status carries a stable code
 (`internal/agent/problems.go`, listed in `dashboard/API.md` §17a and by
@@ -253,6 +266,15 @@ the node warns under 1 GB free.
   join secret, the CA fingerprint and an expiry, with a checksum (D21). Single
   use, but the same machine may retry. The joiner pins the CA by fingerprint.
 - Membership is the revocation list: a removed node's certificate is refused.
+- **A joiner's address is proven before it is admitted (D81).** With a
+  valid unused code, the leader connects to the joiner's announced
+  addresses; the joiner answers TLS 1.3 there with the key of its
+  certificate request (ALPN `coyote-addr-proof/1`) while its join is out.
+  No address where that key answered: `joiner_unreachable`, nothing
+  recorded, the code unused. If the joiner's key answers at the source
+  address the first member saw it from (IPv4, not loopback, link-local or
+  a container network), the refusal carries that address (`seen_as`) and
+  the joiner joins again with it. Code: `internal/cluster/join_reach.go`.
 - Postgres uses scram-sha-256. The HTTP API is loopback only and needs the
   CLI's bearer token or a dashboard session from a one-time sign-in link
   (D36); there is no unauthenticated first-run mode: the setup page
@@ -399,6 +421,11 @@ both the CLI's control channel and the web dashboard (embedded from
 - **Invite check** (`check-invite` with `probe`) opens the join stream as a
   join does (TLS, the server chain checked against the code's CA
   fingerprint) and sends nothing, so the code is not used up.
+- **One paste (D80).** `POST /v1/invites` returns `paste`: one line per
+  kind of computer, the code piped in (`echo CODE | coyote witness`), never
+  an argument. `coyote join`/`witness` with a code hand it to a program
+  that holds the folder and waits for setup (`POST /v1/setup/join` with
+  the CLI token) and follow its steps (`cmd/coyote/handover.go`).
 - **Cancel an invite** uses the existing "consume join secret" command
   with the marker `cancelled` as the user: no new Raft command, so every
   version of the state machine reads it.
@@ -772,8 +799,17 @@ Guide for agents: `coyote agent-guide` (`internal/mcp/guide.md`).
   `confirm_destructive`.
 - The server never writes project files and never logs arguments or
   results (`logs/mcp.log`: tool, ok, time).
-- `coyote agent-setup` writes only its own entry / marked block in
-  `.mcp.json`, `.codex/config.toml`, `.cursor/mcp.json`, `AGENTS.md`.
+- `coyote agent-setup` writes only its own entry / marked block, and only
+  in the project folder: `.mcp.json` (Claude Code; also VS Code with
+  `--tools vscode`, D84), `.codex/config.toml`,
+  `.cursor/mcp.json`, `.agents/mcp_config.json` (Antigravity),
+  `.gemini/settings.json`, `.grok/config.toml`, `opencode.json`,
+  (when VS Code is chosen it also takes our old entry out of
+  `.vscode/mcp.json`), and the instructions block in
+  `AGENTS.md` (plus an existing `CLAUDE.md`, and `GEMINI.md`). A file it
+  cannot edit safely is skipped with what to do by hand (exit 1); the
+  others are still written. `--print` gives the command for any other tool
+  (D79).
 
 ## Not in v1
 

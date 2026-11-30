@@ -299,6 +299,8 @@ func dashFeatures() map[string]bool {
 		"invite_probe":     true,  // reachability + the cluster's CA fingerprint; not the cluster's name or platform (D50)
 		"invite_role":      false, // an invite works for a data node and a witness alike
 		"invite_cancel":    true,
+		"invite_paste":     true, // POST /v1/invites returns one line per kind of computer (paste)
+		"setup_handover":   true, // `coyote join`/`witness` hand their code to a waiting setup page
 		"rename":           false,
 		"forced_promote":   false,
 		"cluster_name":     false,
@@ -471,6 +473,9 @@ type DashInviteResponse struct {
 	// Docker is set when this node runs in a container: the next computer
 	// most likely runs the same image (D68).
 	Docker *DockerJoin `json:"docker,omitempty"`
+	// Paste is one line per kind of computer that does everything on the
+	// new computer, the code in it through a pipe (paste.go).
+	Paste *Paste `json:"paste,omitempty"`
 }
 
 func (d *dashServer) apiInvite(w http.ResponseWriter, r *http.Request) {
@@ -483,6 +488,14 @@ func (d *dashServer) apiInvite(w http.ResponseWriter, r *http.Request) {
 	if role != string(cluster.RoleData) && role != string(cluster.RoleWitness) {
 		writeErr(w, http.StatusBadRequest, "bad_request", `role must be "data" or "witness"`, nil)
 		return
+	}
+	// A data computer beyond the most the database supports would be
+	// refused when it joins (D83): say so now, before a code is made.
+	if role == string(cluster.RoleData) {
+		if msg := dataInviteRefusal(d.a.cn.State()); msg != "" {
+			writeErr(w, http.StatusConflict, cluster.ErrDataFull.Code, msg, nil)
+			return
+		}
 	}
 	res, ok := d.a.createInvite(w, r.Context(), req.TTL)
 	if !ok {
@@ -503,7 +516,20 @@ func (d *dashServer) apiInvite(w http.ResponseWriter, r *http.Request) {
 		dj := dockerJoin(role, res.Code)
 		out.Docker = &dj
 	}
+	p := pasteFor(role, res.Code)
+	out.Paste = &p
 	control.WriteJSON(w, http.StatusOK, out)
+}
+
+// dataInviteRefusal is why no invite for a data computer is made: the
+// database already has pg.MaxDataNodes data computers ("" when it has
+// room). Witnesses are not limited. The leader checks again at the join.
+func dataInviteRefusal(st cluster.State) string {
+	have := len(st.DataMembers())
+	if have < pg.MaxDataNodes {
+		return ""
+	}
+	return cluster.DataFullText(have, pg.MaxDataNodes) + " (it holds no data; it only helps the others agree)."
 }
 
 func hashSecretHex(b []byte) string {
