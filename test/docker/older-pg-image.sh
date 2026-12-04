@@ -27,10 +27,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 cd "$repo"
-mkdir -p "$work/dashboard" "$work/docker"
+mkdir -p "$work/docker"
 cp -R go.mod go.sum cmd internal LICENSE NOTICE "$work/"
-cp dashboard/embed.go "$work/dashboard/"
-cp -R dashboard/dist "$work/dashboard/"
+# The dashboard's sources (the image builds the panel itself, D86).
+tar -cf - --exclude dashboard/node_modules --exclude dashboard/dist --exclude dashboard/test-results \
+	--exclude dashboard/playwright-report --exclude dashboard/screenshots dashboard | tar -xf - -C "$work"
 cp -R docker/pgfetch docker/extensions docker/Dockerfile docker/Dockerfile.dockerignore "$work/docker/"
 
 python3 - "$work" "$version" <<'PY'

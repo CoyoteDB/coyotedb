@@ -191,6 +191,8 @@ func TestDockerWizard(t *testing.T) {
 	r.wizardStart(n1, ctl["n1"])
 	tok1 := r.linkFromLogs(n1, ctl["n1"])
 	p1 := signIn(t, ctl["n1"], tok1)
+	// The page itself, not only its API (D86).
+	checkRealPanel(t, p1.c, p1.base, "/login")
 	// The link went to docker logs only, never to coyote.log (D68).
 	if lg := dockerT(t, time.Minute, "exec", n1.container(), "cat", "/data/coyote/logs/coyote.log"); strings.Contains(lg, tok1) {
 		t.Fatal("the sign-in token is in coyote.log")

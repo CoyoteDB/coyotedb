@@ -13,10 +13,36 @@
 # has no BUILDPLATFORM/TARGETARCH; it then builds for the machine it runs on.
 
 # Base images, pinned by digest (checked 2026-11-25 with
-# scripts/security-check.sh, which says when they move). Update tag and
-# digest together.
-ARG GO_IMAGE=golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee
+# scripts/security-check.sh, which says when they move; the Node image
+# 2026-12-03). Update tag and digest together.
+ARG GO_IMAGE=golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28
+ARG NODE_IMAGE=node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6
 ARG BASE_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+# ---- 0. The control panel, built from source (D86) ----------------------
+# Never taken from the build machine's dashboard/dist: that folder is not
+# in git, so a build from a clean checkout or `git archive` had none, and
+# 0.3.1 shipped without the panel. Built on the build machine (the output
+# is the same for every processor); `npm ci` installs exactly
+# package-lock.json. The Go stage below builds with -tags release, which
+# does not compile without dist/index.html and dist/assets.
+FROM --platform=${BUILDPLATFORM:-linux/amd64} ${NODE_IMAGE} AS dashboard
+WORKDIR /src/dashboard
+# scripts/ first: npm ci runs its postinstall (scripts/go-ignore.mjs).
+COPY dashboard/package.json dashboard/package-lock.json ./
+COPY dashboard/scripts ./scripts
+RUN npm ci --no-audit --no-fund
+# Named paths only: the classic builder (no BuildKit) ignores
+# Dockerfile.dockerignore, and a node_modules or dist from the build
+# machine must never reach this stage.
+COPY dashboard/index.html dashboard/tsconfig.json dashboard/vite.config.ts dashboard/playwright.config.ts ./
+COPY dashboard/src ./src
+COPY dashboard/public ./public
+COPY dashboard/tests ./tests
+COPY dashboard/mock ./mock
+RUN npm run build \
+ && test -s dist/index.html \
+ && grep -q '<script type="module"[^>]* src="/assets/index-[^"]*\.js"' dist/index.html
 
 # ---- 1. coyote and pgfetch, cross-compiled on the build machine --------
 FROM --platform=${BUILDPLATFORM:-linux/amd64} ${GO_IMAGE} AS build
@@ -30,12 +56,20 @@ COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd ./cmd
 COPY internal ./internal
-COPY dashboard/embed.go ./dashboard/embed.go
-COPY dashboard/dist ./dashboard/dist
+COPY dashboard/*.go ./dashboard/
+COPY --from=dashboard /src/dashboard/dist ./dashboard/dist
 COPY docker/pgfetch ./docker/pgfetch
 # No cgo anywhere in coyote: one static binary, no libc dependency.
-RUN arch="${TARGETARCH:-$(go env GOARCH)}" \
- && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
+# A release version (digits and dots only, like 0.3.2) must name its own
+# image, or its join commands would send new computers to another build.
+# -tags release (D86): coyote does not compile without the built panel.
+RUN case "$COYOTE_VERSION" in \
+      *[!0-9.]*|"") ;; \
+      *) [ "$COYOTE_IMAGE" = "coyotedb/coyote:$COYOTE_VERSION" ] \
+           || { echo "COYOTE_VERSION=$COYOTE_VERSION needs COYOTE_IMAGE=coyotedb/coyote:$COYOTE_VERSION (got $COYOTE_IMAGE)"; exit 1; } ;; \
+    esac \
+ && arch="${TARGETARCH:-$(go env GOARCH)}" \
+ && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -tags release \
       -ldflags "-s -w -X main.version=${COYOTE_VERSION} -X coyotedb.com/coyote/internal/brand.DockerImage=${COYOTE_IMAGE}" -o /out/coyote ./cmd/coyote \
  && go build -trimpath -o /out/pgfetch ./docker/pgfetch \
  && echo "$arch" > /out/arch

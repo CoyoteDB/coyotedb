@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.2 (2026-12-04)
+
+0.3.1's Docker image was published without the control panel; 0.3.2 puts
+it back. Nothing else changed. Your data is not affected.
+
+Carries PostgreSQL 18.7, the same as 0.3.1.
+
+**Fixed**
+- The Docker image serves the control panel again: the setup page (the
+  sign-in link from `docker logs`), Add a computer, Connect your app and
+  Move a database in. With 0.3.1 the link opened a page saying "The
+  dashboard is not included in this build". The database itself worked;
+  everything the command line does was unaffected.
+- The image now builds the control panel from its source every time, and
+  a release build stops if the panel is missing, so this cannot happen
+  again.
+
+**Updating from 0.3.1**
+- The normal update (docker/README.md, "Updating to a new version"): one
+  computer at a time, the same `docker run` with the new tag. Your data
+  and settings stay as they are.
+
 ## 0.3.1 (2026-11-30)
 
 Carries PostgreSQL 18.7, the same as 0.3.0. Only `coyote agent-setup` and

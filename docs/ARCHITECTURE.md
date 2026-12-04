@@ -393,7 +393,10 @@ set or promoted, and retires itself like a drifted copy (sync_remove, then
 The agent's local port (default 7480) binds **127.0.0.1 only** and serves
 both the CLI's control channel and the web dashboard (embedded from
 `dashboard/dist`, `dashboard/embed.go`). Contract: `dashboard/API.md`
-(§19 lists what is not built yet).
+(§19 lists what is not built yet). A plain `go build` without a built
+`dist/` serves a fallback page; a release build (`-tags release`, always
+in the Docker image, which builds the panel from source) cannot compile
+without the panel (D86).
 
 - **One guard** (`internal/control`) decides every request: loopback
   connection first, then the bearer token from `control.token` (CLI) or a

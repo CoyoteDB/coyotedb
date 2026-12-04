@@ -162,8 +162,14 @@ first run needs `npx playwright install --only-shell chromium`.
   dashboard was not included in this build.
 
 `dist/` is git-ignored except for `dist/.gitkeep`, so `go build ./...` works
-without Node and serves the fallback page. A release build runs
-`npm ci && npm run build` in this folder before `go build`.
+without Node and serves the fallback page. That is for developers only.
+A release build uses `-tags release` (`release.go`, D86): it does not
+compile unless `dist/index.html` and `dist/assets/` exist, so it can never
+carry the fallback page. The Docker image builds this folder from source
+itself (`npm ci && npm run build` in a pinned Node image) and never takes
+`dist/` from the build machine. `make release-check` builds the panel and
+runs the release-tagged tests (`release_test.go`, and the served-page
+check in `internal/agent`).
 
 `npm install` writes `node_modules/go.mod` (`scripts/go-ignore.mjs`) so that
 `go vet ./...` skips a `.go` file that ships inside one npm package.

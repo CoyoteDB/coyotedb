@@ -6,14 +6,14 @@
 
 **[Website](https://coyotedb.com)** · **[Docker guide](https://coyotedb.com/docs/docker/)** · **[How we test](https://coyotedb.com/testing/)** · **[Support the project](https://coyotedb.com/support/)**
 
-> **Version 0.3.1.** Run one container on each computer. Test it with your own app before you trust it with data you cannot lose, and keep backups.
+> **Version 0.3.2.** Run one container on each computer. Test it with your own app before you trust it with data you cannot lose, and keep backups.
 
 ## Which tag
 
 | Tag | What |
 |---|---|
-| `0.3.1` | This release. Use the same version on every computer |
-| `latest` | The newest release (now 0.3.1) |
+| `0.3.2` | This release. Use the same version on every computer |
+| `latest` | The newest release (now 0.3.2) |
 | `edge` | The newest build from the main branch, not a release |
 | `sha-<commit>` | One fixed build |
 
@@ -27,7 +27,7 @@ Run this on each computer:
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 127.0.0.1:7480:7480 -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.1 setup
+  coyotedb/coyote:0.3.2 setup
 ```
 
 Get the sign-in link and open it in a browser on the same computer:
@@ -51,7 +51,7 @@ Replace `192.168.1.10` with an address of **this computer** that the other compu
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.1 up --name node1 --advertise 192.168.1.10:7481
+  coyotedb/coyote:0.3.2 up --name node1 --advertise 192.168.1.10:7481
 ```
 
 Get an invite code for the next computer (it works once, for one hour):
@@ -69,7 +69,7 @@ docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
   -e COYOTE_INVITE=coyote-XXXX... \
-  coyotedb/coyote:0.3.1 join --name node2 --advertise 192.168.1.11:7481
+  coyotedb/coyote:0.3.2 join --name node2 --advertise 192.168.1.11:7481
 ```
 
 Only two computers that hold the database? Add a **witness** on a third, any small computer. It holds no data; it only helps the others agree, so the copy can take over by itself when the main computer dies. Without one, the database waits until the main computer is back, with every saved write.
@@ -78,7 +78,7 @@ Only two computers that hold the database? Add a **witness** on a third, any sma
 docker run -d --name coyote-witness --restart unless-stopped \
   -p 7481:7481 -v coyote-witness:/data \
   -e COYOTE_INVITE=coyote-XXXX... \
-  coyotedb/coyote:0.3.1 witness --name witness --advertise 192.168.1.12:7481
+  coyotedb/coyote:0.3.2 witness --name witness --advertise 192.168.1.12:7481
 ```
 
 Leave the commands as they are: when Docker restarts a container, it sees this computer has already joined and just starts it. Put the code in `COYOTE_INVITE`, not on the command line, where other programs could read it.

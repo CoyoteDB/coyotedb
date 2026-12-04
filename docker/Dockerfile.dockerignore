@@ -1,5 +1,7 @@
 # Build context is the repository root; only these paths are sent.
 # (BuildKit reads this file because it sits next to docker/Dockerfile.)
+# dashboard/dist is never sent: the image builds the panel from source
+# (D86), so what is on the build machine cannot change the image.
 *
 !go.mod
 !go.sum
@@ -7,8 +9,12 @@
 !NOTICE
 !cmd/
 !internal/
-!dashboard/embed.go
-!dashboard/dist/
+!dashboard/
+dashboard/node_modules/
+dashboard/dist/
+dashboard/test-results/
+dashboard/playwright-report/
+dashboard/screenshots/
 !docker/pgfetch/
 !docker/extensions/
 **/*_test.go

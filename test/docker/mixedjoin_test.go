@@ -31,7 +31,7 @@ import (
 //	                          part 1 is not refused and the test does not apply.
 //	COYOTE_DOCKER_TO          the new image (default coyote-test/coyote:next,
 //	                          built from the tree unless COYOTE_DOCKER_BUILD=0)
-//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.1-test)
+//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.2-test)
 //
 // 1. A database started on the old release (its Raft leader old):
 //   - a new-release data computer and a new-release witness join the
@@ -61,7 +61,7 @@ func TestDockerMixedJoin(t *testing.T) {
 		dockerT(t, 20*time.Minute, "pull", from)
 	}
 	to := env("COYOTE_DOCKER_TO", "coyote-test/coyote:next")
-	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.1-test")
+	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.2-test")
 	buildImage(t, to, "COYOTE_VERSION="+toVersion, "COYOTE_IMAGE="+to)
 	fromV, toV := imageVersion(t, from), imageVersion(t, to)
 	t.Logf("old release %s (%s), new release %s (%s)", from, fromV, to, toV)

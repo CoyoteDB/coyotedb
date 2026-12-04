@@ -15,7 +15,8 @@
 #      added to go.mod);
 #   3. the Go version (go.mod, the Dockerfile's Go image) against the
 #      newest Go patch release;
-#   4. the Dockerfile's pinned base images (Go build image, Debian slim)
+#   4. the Dockerfile's pinned base images (Go build image, Node build
+#      image for the control panel, Debian slim)
 #      against what their tags point to today;
 #   5. npm audit of the dashboard's production packages.
 #
@@ -150,7 +151,7 @@ fi
 if ! command -v docker >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
   skip "Base images: docker with buildx is not available here"
 else
-  for arg in GO_IMAGE BASE_IMAGE; do
+  for arg in GO_IMAGE NODE_IMAGE BASE_IMAGE; do
     ref="$(sed -n "s/^ARG $arg=\(.*\)$/\1/p" docker/Dockerfile)"
     tag="${ref%@*}"
     pinned_digest="${ref#*@}"

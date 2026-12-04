@@ -32,18 +32,18 @@ import (
 // and a new computer on the new version can join.
 //
 //	COYOTE_DOCKER_FROM   the release the cluster starts on
-//	                     (default coyotedb/coyote:0.3.0, pulled if missing)
+//	                     (default coyotedb/coyote:0.3.1, pulled if missing)
 //	COYOTE_DOCKER_TO     the new image (default coyote-test/coyote:next),
 //	                     built from the working tree unless
 //	                     COYOTE_DOCKER_BUILD=0
-//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.1-test)
+//	COYOTE_DOCKER_TO_VERSION  the version it is built with (0.3.2-test)
 func TestDockerUpdate(t *testing.T) {
-	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.3.0")
+	from := env("COYOTE_DOCKER_FROM", "coyotedb/coyote:0.3.1")
 	if _, err := docker(context.Background(), "image", "inspect", from); err != nil {
 		dockerT(t, 20*time.Minute, "pull", from)
 	}
 	to := env("COYOTE_DOCKER_TO", "coyote-test/coyote:next")
-	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.1-test")
+	toVersion := env("COYOTE_DOCKER_TO_VERSION", "0.3.2-test")
 	buildImage(t, to, "COYOTE_VERSION="+toVersion, "COYOTE_IMAGE="+to)
 	fromV, toV := imageVersion(t, from), imageVersion(t, to)
 	fromPG, toPG := imagePG(t, from), imagePG(t, to)
@@ -359,9 +359,10 @@ func (r *rig) checkNewRelease(t *testing.T, n node, main string, oldMain bool) {
 
 	if n.ctlPort != 0 {
 		p := signIn(t, n.ctlPort, r.linkFromExec(n))
-		if code, b := p.do("GET", "/", nil, nil); code != 200 || !strings.Contains(strings.ToLower(b), "<html") {
-			t.Errorf("%s: control panel page: %d %s", n.name, code, firstLine(b))
-		}
+		// The real panel, not the fallback page (D86: 0.3.1's image had
+		// only the fallback, which a "<html" check let through).
+		files := checkRealPanel(t, p.c, p.base, "/")
+		t.Logf("%s: control panel page is the real app (%d scripts and stylesheets, all 200)", n.name, files)
 		var st struct {
 			Cluster struct {
 				PrimaryName string `json:"primary_name"`
