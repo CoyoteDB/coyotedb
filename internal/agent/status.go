@@ -56,6 +56,9 @@ type NodeReport struct {
 	// now (D70); its cluster record may still name the build it ran
 	// before an update for a few seconds after its database started.
 	PGBuild string `json:"pg_build,omitempty"`
+	// Version is this node's coyote version (D90; absent from agents
+	// before 0.3.3, which therefore count as an earlier version).
+	Version string `json:"version,omitempty"`
 }
 
 // ProxyReport is the client port and its counters.
@@ -89,6 +92,7 @@ func (a *Agent) report(ctx context.Context) NodeReport {
 		ID: a.cn.ID(), Name: a.name, Role: string(a.role), State: phase, Message: msg,
 		Epoch: st.Epoch, LastPrimaryEpoch: f.LastPrimaryEpoch,
 		CutEpoch: f.CutEpoch, CutHold: !f.CutUntil.IsZero(), Lease: a.holdsLease(st.Epoch),
+		Version: a.cfg.Version,
 	}
 	if prog >= 0 {
 		r.Progress = &prog
@@ -193,6 +197,9 @@ type Health struct {
 	Lease string `json:"lease"`
 	// Copies: whether writes wait for a copy, and on which nodes.
 	Copies string `json:"copies"`
+	// CopiesSinceText: the time in Copies as this computer's clock writes
+	// it; the time itself is cluster.standby_eligible_since (D89).
+	CopiesSinceText string `json:"copies_since_text,omitempty"`
 	// WritesWait: a commit returns only after another node has it.
 	WritesWait bool `json:"writes_wait"`
 	// OneCopy: running on one data node since OneCopySince.
@@ -553,6 +560,9 @@ func health(st cluster.State, s Status) Health {
 		h.Copies = "Whether writes reach a copy is not known here: the main computer does not answer this computer."
 	case h.OneCopy && len(st.DataMembers()) > 1:
 		h.Copies = "Running on one copy" + sinceText(st.StandbyEligibleSince) + ": writes are saved on " + h.MainNode + " only."
+		if !st.StandbyEligibleSince.IsZero() {
+			h.CopiesSinceText = sinceClock(st.StandbyEligibleSince)
+		}
 	case len(st.DataMembers()) <= 1:
 		h.Copies = "One data computer: writes are saved on " + h.MainNode + " only."
 	default:
@@ -617,7 +627,15 @@ func sinceText(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return " since " + t.Local().Format("15:04:05 Mon 2 Jan")
+	return " since " + sinceClock(t)
+}
+
+// sinceClock is the time in sinceText, on this computer's clock (UTC in a
+// container without a time zone). The API sends it as a *_since_text
+// field next to the time itself, so the control panel can put the
+// browser's time in its place (D89).
+func sinceClock(t time.Time) string {
+	return t.Local().Format("15:04:05 MST Mon 2 Jan")
 }
 
 // warnings explains in plain words what needs attention (the problems'
@@ -634,9 +652,13 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 		return nil, nil // addressProblems explains (D62)
 	}
 	viewer = cmp.Or(viewer, "this node")
+	rt := netdetect.Runtime(containerKind())
 	add := func(code, node, summary, what string, since time.Time, evidence ...string) {
 		p := newProblem(code, node, summary)
 		p.Since, p.Evidence = since, evidence
+		if code == codeNodeUnreachable {
+			p.Fix = nodeUnreachableFix(rt) // "" outside a container: the catalog's
+		}
 		p.finish(what, viewer, now)
 		out = append(out, p)
 	}
@@ -688,6 +710,9 @@ func statusProblems(st cluster.State, s Status, primary *NodeReport, viewer stri
 	if st.PrimaryID != "" && !st.StandbyEligible && len(st.DataMembers()) > 1 {
 		add(codeOneCopy, s.Cluster.PrimaryName, "Running on one copy"+sinceText(st.StandbyEligibleSince)+": writes are saved on "+s.Cluster.PrimaryName+" only.", "",
 			st.StandbyEligibleSince)
+		if !st.StandbyEligibleSince.IsZero() {
+			out[len(out)-1].SinceText = sinceClock(st.StandbyEligibleSince)
+		}
 	}
 	switch failoverCode(st, s) {
 	case "waiting_lease":

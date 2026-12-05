@@ -12,7 +12,11 @@ import {
   matchChoice,
   providerOf,
   s3FieldProblem,
+  clockShift,
+  clockText,
+  scheduleAtLocal,
   scheduleSentence,
+  shiftClock,
   whenText,
   whereShort,
 } from '../../src/lib/backups';
@@ -57,12 +61,39 @@ describe('time words', () => {
     expect(days('12h0m0s')).toBe(0);
   });
   it('writes the schedule as one sentence', () => {
-    expect(scheduleSentence({ enabled: true, every: '24h0m0s', at: '03:00', keep: '168h0m0s', archive_timeout: '1m0s' })).toBe(
-      'Every change is saved within 1 minute. A full copy is taken every day at 03:00 and kept 7 days.',
+    expect(scheduleSentence({ enabled: true, every: '24h0m0s', at: '03:00', keep: '168h0m0s', archive_timeout: '1m0s' }, '21:00')).toBe(
+      'Every change is saved within 1 minute. A full copy is taken every day at 21:00 and kept 7 days.',
     );
+    expect(scheduleSentence({ enabled: true, every: '24h0m0s', at: '03:00', keep: '168h0m0s', archive_timeout: '1m0s' })).toBe(
+      `Every change is saved within 1 minute. A full copy is taken every day at ${clockText('03:00')} on that computer’s clock and kept 7 days.`,
+    );
+    expect(scheduleSentence({ enabled: true, every: '24h0m0s', at: '03:00', keep: '168h0m0s', archive_timeout: '1m0s' }, null, true)).toContain(`at ${clockText('03:00')} on the container’s clock`);
     expect(scheduleSentence({ enabled: true, every: '12h0m0s', at: '03:00', keep: '336h0m0s', archive_timeout: '1m0s' })).toBe(
       'Every change is saved within 1 minute. A full copy is taken every 12 hours and kept 14 days.',
     );
+  });
+  it('puts the schedule’s time in the browser’s own time when next_backup_at is a slot (UTC container, any browser zone)', () => {
+    const sc = { enabled: true, every: '24h0m0s', at: '03:00', keep: '168h0m0s', archive_timeout: '1m0s' };
+    const now = new Date('2026-12-04T10:00:00Z');
+    // A container on UTC: the slot is 03:00Z tomorrow.
+    const slot = '2026-12-05T03:00:00Z';
+    const local = new Date(slot);
+    const hm = local.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    expect(scheduleAtLocal(sc, { next_backup_at: slot, last_backup: done as never }, now)).toBe(hm);
+    const shift = clockShift(sc, { next_backup_at: slot, last_backup: done as never }, now)!;
+    expect(shift).toBe((((local.getHours() * 60 + local.getMinutes() - 180) % 1440) + 1440) % 1440);
+    expect(shiftClock('03:00', shift)).toBe(`${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`);
+    expect(shiftClock('23:30', 60)).toBe('00:30');
+    expect(shiftClock('00:30', -60)).toBe('23:30');
+    // A computer in UTC-6: its 03:00 is 09:00Z.
+    expect(scheduleAtLocal(sc, { next_backup_at: '2026-12-05T09:00:00Z', last_backup: done as never }, now)).not.toBeNull();
+    // Not a slot: no backup yet (the first one is the start plus 10 minutes), seconds, a past time, a sub-day schedule, off a 15-minute step.
+    expect(scheduleAtLocal(sc, { next_backup_at: slot }, now)).toBeNull();
+    expect(scheduleAtLocal(sc, { next_backup_at: '2026-12-05T03:00:41Z', last_backup: done as never }, now)).toBeNull();
+    expect(scheduleAtLocal(sc, { next_backup_at: '2026-12-04T03:00:00Z', last_backup: done as never }, now)).toBeNull();
+    expect(scheduleAtLocal({ ...sc, every: '12h0m0s' }, { next_backup_at: slot, last_backup: done as never }, now)).toBeNull();
+    expect(scheduleAtLocal(sc, { next_backup_at: '2026-12-05T03:07:00Z', last_backup: done as never }, now)).toBeNull();
+    expect(clockShift(sc, { next_backup_at: slot }, now)).toBeNull();
   });
   it('matches saved values to the choices', () => {
     expect(matchChoice('24h0m0s', EVERY_CHOICES)).toBe('24h');

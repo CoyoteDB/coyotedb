@@ -6,7 +6,7 @@ import { useId, useState } from 'preact/hooks';
 import type { Problem } from '../api/types';
 import { navigate } from '../lib/router';
 import { addressPrefill, paragraphs, suggestLabel, type ProblemView } from '../lib/problems';
-import { ago } from '../lib/format';
+import { ago, clock, localTimeIn } from '../lib/format';
 import * as I from './icons';
 import { CopyButton } from './ui';
 
@@ -22,6 +22,8 @@ export function ProblemBanner({ p, compact = false, now, view = {} }: { p: Probl
   const id = useId();
   const use = suggestLabel(p);
   const cmd = p.commands?.[0];
+  // The time in the summary in the browser's zone, not the agent's clock (D89).
+  const summary = localTimeIn(p.summary, p.since_text, p.since, (t) => clock(t, now ?? new Date()));
   const Icon = p.severity === 'problem' && !view.secondary ? I.Warn : I.Info;
   // Secondary: one plain line; the server's advice and commands only on request.
   if (view.secondary) {
@@ -37,7 +39,7 @@ export function ProblemBanner({ p, compact = false, now, view = {} }: { p: Probl
           </div>
           {open && (
             <div class="p-details" id={id}>
-              <p>{p.summary}</p>
+              <p>{summary}</p>
               {p.fix && <p>{p.fix}</p>}
               <Details p={p} now={now} />
             </div>
@@ -50,7 +52,7 @@ export function ProblemBanner({ p, compact = false, now, view = {} }: { p: Probl
     <div class={`problem ${p.severity === 'problem' ? 'bad' : 'warn'}${compact ? ' compact' : ''}`} data-code={p.code}>
       <Icon />
       <div class="p-body">
-        <p class="p-sum">{p.summary}</p>
+        <p class="p-sum">{summary}</p>
         {p.fix && !view.hideFix && <p class="p-fix">{p.fix}</p>}
         <div class="p-actions">
           {use && (

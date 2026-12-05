@@ -54,6 +54,7 @@ func helpGroups() []helpGroup {
 			{"leave", "take this computer out of the database"},
 			{"settings", "what happens when a computer stops"},
 			{"node set-address NAME HOST:PORT", "record a computer's new address"},
+			{"update", "update CoyoteDB in Docker to a new version, one computer at a time"},
 		}},
 		{"For coding tools", [][2]string{
 			{"agent-setup", "let coding tools (Claude Code, Codex, Cursor, Antigravity, ...) use the database"},
@@ -83,7 +84,7 @@ func usage(w io.Writer) {
 // commandNames are the commands people type (for "did you mean").
 var commandNames = []string{"up", "setup", "join", "witness", "invite", "status", "leave", "remove", "conninfo",
 	"dashboard", "migrate", "node", "explain", "service", "switch", "settings", "backup", "mcp", "agent-setup",
-	"agent-guide", "version", "help"}
+	"agent-guide", "update", "version", "help"}
 
 // unknownCommand: one line, a suggestion, where to see the help.
 func unknownCommand(name string, stderr io.Writer) int {
@@ -328,6 +329,13 @@ Usage: %[1]s conninfo [options]
   --new-password        give the app a new password (the old one stops working within seconds)
   --admin               the administrator connection instead: this computer only, straight to
                         PostgreSQL's own port (not for apps)
+  --inside              in Docker: the string for an app in the same Docker network (another
+                        container, a compose service)
+
+In Docker (docker exec NAME %[1]s conninfo) it prints the string for an app outside
+Docker, with the docker cp line that copies the certificate out. If the
+computers know each other only by container names, set COYOTE_APP_HOSTS to the
+published addresses (HOST:PORT,HOST:PORT) so it can print them.
 `, c) + optJSON + optDataDir() + optControlPort
 	case "dashboard":
 		return fmt.Sprintf(`%[1]s dashboard: open the control panel in your web browser. It prints a
@@ -340,6 +348,8 @@ Usage: %[1]s dashboard [--no-open]
 `, c) + optDataDir() + optControlPort
 	case "migrate":
 		return migrateHelp()
+	case "update":
+		return updateHelp()
 	case "switch":
 		return fmt.Sprintf(`%[1]s switch: make another computer the main computer, as planned. No saved
 write is lost; apps are disconnected for a moment and reconnect by themselves.
@@ -563,6 +573,10 @@ once (app paused)" is this command; "Keep in sync, switch when ready" is
 --live, which keeps the copy in step with the source while your app runs,
 until --cutover switches it in with only a short stop (the source needs
 wal_level = logical). Only one move runs at a time.
+
+In Docker, localhost is the container itself: for a database on your own
+computer use host.docker.internal on Docker Desktop (Mac, Windows), or the
+computer's own network address on Linux.
 
 Usage: %[1]s migrate [options]
        %[1]s migrate --live | --status | --cutover | --cancel

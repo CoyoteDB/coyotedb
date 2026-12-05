@@ -372,7 +372,7 @@ func (a *Agent) runMember(ctx context.Context) error {
 	defer ports.close()
 	if kind, ok := a.inContainerBridge(); ok {
 		a.say("Control panel: http://127.0.0.1:%d on the computer that runs this %s container (published as -p 127.0.0.1:%d:%d). "+
-			"Sign in with the link from: docker exec CONTAINER %s dashboard", a.ctlPort, kind, a.ctlPort, a.ctlPort, brand.Command)
+			"Sign in with the link from: %s", a.ctlPort, kind, a.ctlPort, a.ctlPort, containerDashboardCmd(kind, netdetect.ContainerID()))
 	}
 
 	// 3. Postgres program files and the process guard (data nodes only).
@@ -460,7 +460,7 @@ func (a *Agent) runMember(ctx context.Context) error {
 		}
 		defer a.fwd.Close()
 		// The client port (rule 10). Stopped before Postgres, below.
-		if err := a.startProxy(ctx, ports.take(&ports.client)); err != nil {
+		if err := a.startProxy(ctx); err != nil {
 			return err
 		}
 		defer a.stopProxy()

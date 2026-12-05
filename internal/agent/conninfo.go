@@ -104,13 +104,53 @@ func ReaderURL(hosts []string, password, caFile string, lease time.Duration) str
 	return clientURL(pg.ReaderUser, password, "primary", hosts, caFile, lease)
 }
 
+// WithHostsAndCA is u, a URL AppURL made, with other hosts and another
+// sslrootcert; every other part (user, password, database, the timeouts
+// the agent chose, D75) stays exactly as it is. `coyote conninfo` in a
+// container uses it for an app outside the container (D87).
+func WithHostsAndCA(u string, hosts []string, caFile string) (string, error) {
+	const scheme = "postgresql://"
+	rest, ok := strings.CutPrefix(u, scheme)
+	at := strings.Index(rest, "@") // the password is escaped: no '@' or '/' in it
+	if !ok || at < 0 {
+		return "", fmt.Errorf("not a connection string of this program")
+	}
+	slash := strings.Index(rest[at:], "/")
+	q := strings.Index(rest, "?")
+	if slash < 0 || q < 0 {
+		return "", fmt.Errorf("not a connection string of this program")
+	}
+	query := strings.Split(rest[q+1:], "&")
+	found := false
+	for i, kv := range query {
+		if strings.HasPrefix(kv, "sslrootcert=") {
+			query[i], found = "sslrootcert="+readableQueryValue(caFile), true
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("the connection string names no certificate")
+	}
+	return scheme + rest[:at+1] + strings.Join(hosts, ",") + rest[at+slash:q] + "?" + strings.Join(query, "&"), nil
+}
+
+// queryEscape escapes a value for a libpq URL: libpq decodes only %XX in
+// a URI, never '+', so spaces (a data folder under "Application Support")
+// must be %20.
+func queryEscape(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") }
+
+// readableQueryValue is queryEscape with '/' and ':' left as they are, as
+// the control panel writes the certificate path (dashboard
+// src/lib/snippets.ts queryValue), so `coyote conninfo` in a container and
+// the panel's Connect page print the same string (D89). Both are legal in
+// a URI query; libpq and pgx read them as written.
+func readableQueryValue(v string) string {
+	return strings.NewReplacer("%2F", "/", "%2f", "/", "%3A", ":", "%3a", ":").Replace(queryEscape(v))
+}
+
 func clientURL(user, password, target string, hosts []string, caFile string, lease time.Duration) string {
 	u := url.URL{Scheme: "postgresql", User: url.UserPassword(user, password), Path: "/" + pg.AppDatabase}
 	u.Host = strings.Join(hosts, ",")
-	// libpq decodes only %XX in a URI, never '+', so spaces (a data folder
-	// under "Application Support") must be %20.
-	esc := func(v string) string { return strings.ReplaceAll(url.QueryEscape(v), "+", "%20") }
-	u.RawQuery = "sslmode=verify-full&sslrootcert=" + esc(caFile) + "&target_session_attrs=" + target +
+	u.RawQuery = "sslmode=verify-full&sslrootcert=" + queryEscape(caFile) + "&target_session_attrs=" + target +
 		"&connect_timeout=" + strconv.Itoa(appConnectTimeout(lease)) +
 		"&tcp_user_timeout=" + strconv.FormatInt(AppTCPUserTimeout.Milliseconds(), 10)
 	return u.String()

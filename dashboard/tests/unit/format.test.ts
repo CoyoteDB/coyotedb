@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { ago, bytes, duration, lagText, parseGoDuration, platformLabel, platformShort, until } from '../../src/lib/format';
+import { ago, bytes, duration, lagText, localTimeIn, parseGoDuration, platformLabel, platformShort, until } from '../../src/lib/format';
 
 const now = new Date('2026-11-20T14:00:00Z');
 
 describe('format', () => {
+  it('localTimeIn: the browser’s time in place of the agent’s clock (D89)', () => {
+    const text = 'Running on one copy since 09:30:00 UTC Fri 4 Dec: writes are saved on node-a only.';
+    const at = '2026-12-04T09:30:00Z';
+    expect(localTimeIn(text, '09:30:00 UTC Fri 4 Dec', at, () => 'today at 03:30 AM')).toBe('Running on one copy since today at 03:30 AM: writes are saved on node-a only.');
+    expect(localTimeIn(text, undefined, at, () => 'x')).toBe(text);
+    expect(localTimeIn(text, '09:30:00 UTC Fri 4 Dec', null, () => 'x')).toBe(text);
+    expect(localTimeIn(text, 'not in it', at, () => 'x')).toBe(text);
+    expect(localTimeIn(text, '09:30:00 UTC Fri 4 Dec', 'garbage', () => 'x')).toBe(text);
+  });
   it('bytes', () => {
     expect([bytes(0), bytes(1023), bytes(2048), bytes(94 * 1024 * 1024), bytes(3_067_833_856), bytes(-1)]).toEqual(['0 B', '1023 B', '2.0 KB', '94.0 MB', '2.9 GB', '—']);
   });

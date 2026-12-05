@@ -23,3 +23,11 @@ const (
 // docker/Dockerfile COYOTE_IMAGE), so every computer joins with the same
 // version; other builds name edge.
 var DockerImage = "coyotedb/coyote:edge"
+
+// ReleaseNotesURL lists every release and what is in it; UpdateDocsURL is
+// the page with the update steps. The control panel links to them; it
+// never fetches anything from them (D90).
+const (
+	ReleaseNotesURL = "https://github.com/CoyoteDB/coyotedb/releases"
+	UpdateDocsURL   = "https://coyotedb.com/docs/docker/#updating-to-a-new-version"
+)

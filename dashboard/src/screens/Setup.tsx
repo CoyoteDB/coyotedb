@@ -17,7 +17,7 @@ import { decodeInvite, inviteProblemText, type InviteResult } from '../lib/invit
 import { explainError, failActions, inviteAddrs, retryStage, type FailAction, type Path } from '../lib/setupFail';
 import { useStore } from '../lib/store';
 import { ThemeToggle } from '../lib/theme';
-import { nameProblem, sanitizeName, stepDetail, stepLabel } from '../lib/words';
+import { isContainerId, nameProblem, sanitizeName, startName, stepDetail, stepLabel } from '../lib/words';
 import { CA_PLACEHOLDER, PASSWORD_PLACEHOLDER, partsFor, url } from '../lib/snippets';
 import { navigate } from '../lib/router';
 import { applySetup, refreshSetup, refreshStatus, store } from '../state';
@@ -43,7 +43,7 @@ export function Setup() {
   const [code, setCode] = useState('');
   const [role, setRole] = useState<Role>(setup.progress?.role ?? 'data');
   const [check, setCheck] = useState<InviteCheck | null>(null);
-  const [name, setName] = useState(setup.suggested_name || 'node');
+  const [name, setName] = useState(() => startName(setup.suggested_name, !!version?.container));
   const [clusterName, setClusterName] = useState('');
   const [addr, setAddr] = useState('');
   const [allowMixed, setAllowMixed] = useState(false);
@@ -99,7 +99,7 @@ export function Setup() {
     setCheck(null);
     setRole('data');
     setAllowMixed(false);
-    setName(setup.suggested_name || 'node');
+    setName(startName(setup.suggested_name, !!version?.container));
     setClusterName('');
     setAddr('');
     setStartErr(null);
@@ -174,6 +174,7 @@ export function Setup() {
               clusterName={clusterName}
               setClusterName={setClusterName}
               clusterFromInvite={check?.probe?.cluster_name}
+              containerId={version?.container && isContainerId(setup.suggested_name) ? setup.suggested_name : ''}
               onBack={back}
               onNext={next}
             />
@@ -480,6 +481,8 @@ function NameStep(p: {
   clusterName: string;
   setClusterName: (s: string) => void;
   clusterFromInvite?: string;
+  /** In Docker: the container's ID that the agent suggested as the name (the field then starts empty). */
+  containerId: string;
   onBack: () => void;
   onNext: () => void;
 }) {
@@ -502,6 +505,7 @@ function NameStep(p: {
           id="nodename"
           class="input mono"
           value={p.name}
+          placeholder={p.containerId ? 'office-mini' : undefined}
           maxLength={48}
           autoComplete="off"
           autoCapitalize="off"
@@ -511,7 +515,7 @@ function NameStep(p: {
           onInput={(e) => p.setName(e.currentTarget.value)}
           onBlur={() => {
             setTouched(true);
-            if (nameProblem(p.name)) p.setName(sanitizeName(p.name));
+            if (p.name !== '' && nameProblem(p.name)) p.setName(sanitizeName(p.name));
           }}
         />
         <div id="nodename-msg" aria-live="polite">
@@ -521,7 +525,14 @@ function NameStep(p: {
               {problem}
             </p>
           ) : (
-            <p class="hint">Lowercase letters, digits and dashes, like “office-mini” or “node-b”.</p>
+            <p class="hint">
+              {p.containerId && (
+                <>
+                  Docker named this container <code>{p.containerId}</code>, a random ID. Give the computer a name you will recognise.{' '}
+                </>
+              )}
+              Lowercase letters, digits and dashes, like “office-mini” or “node-b”.
+            </p>
           )}
         </div>
       </div>

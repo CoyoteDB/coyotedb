@@ -17,6 +17,18 @@ const CLUSTER_ID = '3fa9c2e17b4d4e0a9c1d2b3e4f5a6b7c';
 
 const ago = (ms) => new Date(Date.now() - ms);
 const iso = (d) => (d ? new Date(d).toISOString().replace(/\.\d{3}Z$/, 'Z') : undefined);
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** status.go sinceClock in a container (UTC): "15:04:05 UTC Mon 2 Jan". */
+function agentClockUTC(t) {
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC ${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+/** The container ID the mock's Docker worlds report (D89). */
+export const MOCK_CONTAINER_ID = '3f9c1a2b7d4e';
 const id = (name) => createHash('sha256').update(name).digest('hex').slice(0, 32);
 
 function node(name, o = {}) {
@@ -75,6 +87,8 @@ function baseWorld(o = {}) {
     service: false,
     /** The kind of container the agent runs in ('docker'), or '' (D68). */
     container: '',
+    /** GET /v1/version `version`: this computer's CoyoteDB. */
+    agentVersion: '0.6.0-mock',
     ...o,
   };
 }
@@ -101,7 +115,7 @@ function member(w, nodes, selfName, primaryName, leaderName = primaryName) {
   for (const n of nodes) if (n.id === w.primary) n.phase = 'primary';
   w.setup = { state: 'member', role: nodes.find((n) => n.id === w.self).role, suggested_name: selfName, progress: null, error: null };
   // Backups (§13): a data node reports them; a witness has none.
-  if (w.setup.role === 'data' && w.backup === undefined) w.backup = makeBackup(w.backupKind ?? 'healthy', { node: selfName, checkFails: w.backupKind === 'check-fails' });
+  if (w.setup.role === 'data' && w.backup === undefined) w.backup = makeBackup(w.backupKind ?? 'healthy', { node: selfName, checkFails: w.backupKind === 'check-fails', utc: !!w.container });
   if (w.setup.role !== 'data') w.backup = null;
   // Moving a database in (§13a): data nodes only; the main node is where a live copy runs.
   w.migrate = w.setup.role === 'data' ? makeMigrate(w.migrateKind ?? 'none', { self: selfName, main: primaryName }) : null;
@@ -123,6 +137,26 @@ function backupScenario(id, label, kind) {
     id,
     label,
     make: () => member(baseWorld({ scenario: id, backupKind: kind }), [node('node-a'), node('node-b', { lagBytes: 0, voter: false })], 'node-a', 'node-a'),
+  };
+}
+
+/**
+ * Three data computers in Docker part way through an update (§15a): the
+ * control panel is opened on node-b, which runs 0.3.3 (an earlier release
+ * has no Update page). versions: node-a (main), node-b, node-c; '' is an
+ * earlier version, which reports none.
+ */
+function updateScenario(id, label, [a, b, c], o = {}) {
+  return {
+    id,
+    label,
+    make: () =>
+      member(
+        baseWorld({ scenario: id, container: 'docker', agentVersion: '0.3.3', ...o }),
+        [node('node-a', { version: a }), node('node-b', { lagBytes: 0, version: b }), node('node-c', { lagBytes: 0, version: c })],
+        'node-b',
+        'node-a',
+      ),
   };
 }
 
@@ -159,6 +193,59 @@ export const SCENARIOS = [
     label: '2 nodes, healthy, this one in Docker',
     make: () => {
       const w = member(baseWorld({ scenario: 'docker', container: 'docker' }), [node('node-a'), node('node-b', { lagBytes: 0, voter: false })], 'node-a', 'node-a');
+      history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node-a' }]]);
+      return w;
+    },
+  },
+  {
+    id: 'docker-try',
+    label: 'Try-it compose file: 3 computers in Docker named node1..3',
+    make: () => {
+      const w = member(
+        baseWorld({ scenario: 'docker-try', container: 'docker' }),
+        [node('node1', { addr: 'node1' }), node('node2', { addr: 'node2', lagBytes: 0 }), node('node3', { addr: 'node3', lagBytes: 0 })],
+        'node1',
+        'node1',
+      );
+      history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node1' }]]);
+      return w;
+    },
+  },
+  {
+    id: 'docker-try-env',
+    label: 'Try-it compose file with COYOTE_APP_HOSTS (ports moved to 25432..25434)',
+    make: () => {
+      const w = member(
+        baseWorld({ scenario: 'docker-try-env', container: 'docker' }),
+        [node('node1', { addr: 'node1' }), node('node2', { addr: 'node2', lagBytes: 0 }), node('node3', { addr: 'node3', lagBytes: 0 })],
+        'node1',
+        'node1',
+      );
+      w.appHosts = ['127.0.0.1:25432', '127.0.0.1:25433', '127.0.0.1:25434'];
+      history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node1' }]]);
+      return w;
+    },
+  },
+  {
+    id: 'docker-utc',
+    label: 'Docker, copy down, backups failing, one-way address: times on the container’s UTC clock',
+    make: () => {
+      const w = member(
+        baseWorld({ scenario: 'docker-utc', container: 'docker', standbyEligible: false, eligibleSince: ago(6 * 60_000 - 30_000), backupKind: 'attention' }),
+        [node('node-a'), node('node-b', { up: false, lastSeen: ago(6 * 60_000), voter: false }), node('node-c', { addr: '192.168.1.23', up: false, lastSeen: ago(90_000) })],
+        'node-a',
+        'node-a',
+      );
+      w.problems = [addressUnreachable('node-c', '192.168.1.23:7481', ['node-a', 'node-b'], 90_000, true)];
+      history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node-a' }]]);
+      return w;
+    },
+  },
+  {
+    id: 'docker-one',
+    label: 'One computer in Docker, database app not empty',
+    make: () => {
+      const w = member(baseWorld({ scenario: 'docker-one', container: 'docker', standbyEligible: false, migrateKind: 'full' }), [node('node-a')], 'node-a', 'node-a');
       history(w, [[86_400_000, 'cluster_created', 'good', { node: 'node-a' }]]);
       return w;
     },
@@ -376,12 +463,32 @@ export const SCENARIOS = [
       return w;
     },
   },
+  updateScenario('update-mixed', 'Update: 3 computers, main on an earlier version, one copy updated', ['', '0.3.3', '']),
+  updateScenario('update-last', 'Update: only the main computer left (earlier version: --yes)', ['', '0.3.3', '0.3.3']),
+  updateScenario('update-done', 'Update: every computer runs 0.3.3', ['0.3.3', '0.3.3', '0.3.3']),
+  updateScenario('update-native', 'Update: 3 computers, not in Docker', ['', '0.3.3', ''], { container: '' }),
+  {
+    id: 'update-two-witness',
+    label: 'Update: 2 computers + a witness, the copy updated',
+    make: () =>
+      member(
+        baseWorld({ scenario: 'update-two-witness', container: 'docker', agentVersion: '0.3.3' }),
+        [node('node-a', { version: '' }), node('node-b', { lagBytes: 0, version: '0.3.3' }), witness('pi-witness', { version: '' })],
+        'node-b',
+        'node-a',
+      ),
+  },
+  {
+    id: 'update-single',
+    label: 'Update: one computer, 0.3.3',
+    make: () => member(baseWorld({ scenario: 'update-single', container: 'docker', agentVersion: '0.3.3', standbyEligible: false }), [node('node-a', { version: '0.3.3' })], 'node-a', 'node-a'),
+  },
   { id: 'agent-down', label: 'Agent unreachable', make: () => ({ ...SCENARIOS.find((s) => s.id === 'two-healthy').make(), agentDown: true, scenario: 'agent-down' }) },
 ];
 
 function fresh(o) {
   const w = baseWorld({ scenario: 'fresh', ...o });
-  w.setup = { state: 'fresh', role: null, suggested_name: o.thisPlatform === MAC ? 'alex-macbook' : 'office-mini', progress: null, error: null };
+  w.setup = { state: 'fresh', role: null, suggested_name: o.container ? '3f9c1a2b7d4e' /* Docker's host name: the container ID */ : o.thisPlatform === MAC ? 'alex-macbook' : 'office-mini', progress: null, error: null };
   w.thisAddr = '100.64.0.44';
   return w;
 }
@@ -431,7 +538,8 @@ export function status(w) {
       joined_at: iso(n.joinedAt),
       last_seen: reachable ? iso(now) : n.lastSeen ? iso(n.lastSeen) : null,
       lag_seconds: null,
-      agent_version: n.version,
+      // From the member's own report: none from a release before 0.3.3, or from a member that does not answer.
+      ...(reachable && n.version ? { agent_version: n.version } : {}),
     };
     if (reachable) {
       v.report = {
@@ -471,7 +579,11 @@ export function status(w) {
       ? `Writes wait for a copy on ${sync.join(' or ')} before they are confirmed.`
       : dataCount <= 1
         ? `One data node: writes are saved on ${primary?.name} only.`
-        : `Running on one copy: writes are saved on ${primary?.name} only.`,
+        : w.container && w.eligibleSince
+          ? `Running on one copy since ${agentClockUTC(w.eligibleSince)}: writes are saved on ${primary?.name} only.`
+          : `Running on one copy: writes are saved on ${primary?.name} only.`,
+    // In a container the agent's clock is UTC; it sends the time as written (D89).
+    ...(!sync.length && dataCount > 1 && w.container && w.eligibleSince ? { copies_since_text: agentClockUTC(w.eligibleSince) } : {}),
     writes_wait: sync.length > 0,
     one_copy: !w.standbyEligible,
     ...(w.standbyEligible ? {} : { one_copy_since: iso(w.eligibleSince) }),
@@ -640,6 +752,17 @@ export function tick(w, dt) {
     }
   }
 
+  // computers restarting on a new version (updateNode)
+  for (const n of w.nodes) {
+    if (n.restartAt && Date.now() >= n.restartAt) {
+      n.up = true;
+      n.version = n.nextVersion;
+      delete n.restartAt;
+      delete n.nextVersion;
+      addEvent(w, 'node_back', 'good', { node: n.name });
+    }
+  }
+
   // copying and rejoining nodes
   for (const n of w.nodes) {
     if (n.phase === 'cloning' && n.up) {
@@ -725,6 +848,41 @@ function finishSetup(w) {
 }
 
 // ---- actions ----
+
+/**
+ * What the update line does on one computer (mock only, POST /__mock/update):
+ * on the main computer it first switches over to a following copy; the
+ * computer then restarts and comes back on the new version.
+ */
+export function updateNode(w, name, version) {
+  const n = w.nodes.find((x) => x.name === name);
+  if (!n) throw new HttpError(404, 'not_found', `no computer named ${name}`);
+  if (n.id === w.primary) {
+    const to = w.nodes.find((x) => x.role === 'data' && x.id !== w.primary && x.up && x.phase === 'standby');
+    if (to) {
+      w.epoch++;
+      w.primary = to.id;
+      to.phase = 'primary';
+      n.phase = 'standby';
+      if (w.leader === n.id) w.leader = to.id;
+      addEvent(w, 'main_changed', 'info', { node: to.name, from: n.name, reason: 'planned' });
+    }
+  }
+  if (n.id === w.self) {
+    // This computer's own panel restarts with it; the mock keeps answering.
+    n.version = version;
+    w.agentVersion = version;
+    return { name, version };
+  }
+  n.up = false;
+  n.lastSeen = new Date();
+  // Real seconds, not sped up: the page must have time to show it waiting
+  // (at MOCK_SPEED 6 it was 250 ms, which a loaded machine could miss).
+  n.restartAt = Date.now() + 3000;
+  n.nextVersion = version;
+  addEvent(w, 'node_unreachable', 'warning', { node: n.name });
+  return { name, version };
+}
 
 export class HttpError extends Error {
   constructor(status, code, message, details) {
@@ -1034,7 +1192,8 @@ JUfn5CZ3bAl1a718SuQ=
 -----END CERTIFICATE-----
 `;
 
-const caFile = (w) => (w.thisPlatform.os === 'darwin' ? '/Library/Application Support/CoyoteDB/ca.crt' : w.thisPlatform.os === 'windows' ? 'C:\\ProgramData\\CoyoteDB\\ca.crt' : '/var/lib/coyote/ca.crt');
+// In a container (D68) the data folder is /data/coyote.
+const caFile = (w) => (w.container ? '/data/coyote/ca.crt' : w.thisPlatform.os === 'darwin' ? '/Library/Application Support/CoyoteDB/ca.crt' : w.thisPlatform.os === 'windows' ? 'C:\\ProgramData\\CoyoteDB\\ca.crt' : '/var/lib/coyote/ca.crt');
 const dataHosts = (w) => w.nodes.filter((n) => n.role === 'data');
 
 /** GET /v1/connection (shape of internal/agent ConnectionView). */
@@ -1051,7 +1210,16 @@ export function connection(w) {
     // D75 with the default 10 s lease: the client port's hold, and tcp_user_timeout.
     connect_timeout: 30,
     tcp_user_timeout: 10000,
+    ...(w.container ? { outside: outside(w) } : {}),
   };
+}
+
+/** GET /v1/connection "outside" (dash.go outsideView, D89): COYOTE_APP_HOSTS, else the hosts minus bare container names. */
+function outside(w) {
+  if (w.appHosts) return { hosts: [...w.appHosts], from_env: true };
+  const all = dataHosts(w).map((n) => `${n.addr}:5432`);
+  const dropped = all.filter((hp) => /^[a-z][a-z0-9-]*:\d+$/i.test(hp));
+  return { hosts: all.filter((hp) => !dropped.includes(hp)), ...(dropped.length ? { dropped } : {}), from_env: false };
 }
 
 /** POST /v1/app-password: a new password for the application role (ConnInfo). */

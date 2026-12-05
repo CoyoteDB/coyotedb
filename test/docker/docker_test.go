@@ -22,6 +22,9 @@
 //	                      runs in a container on Docker Desktop:
 //	                      host.docker.internal)
 //	COYOTE_DOCKER_KEEP    1 = leave containers and volumes for debugging
+//	COYOTE_DOCKER_PREFIX  start of every container and volume name
+//	                      (default coyote-test-dk-), for two runs on one
+//	                      engine at the same time
 package docker
 
 import (
@@ -47,7 +50,8 @@ import (
 	"coyotedb.com/coyote/test/testports"
 )
 
-const prefix = "coyote-test-dk-"
+// prefix starts the name of every container and volume a test makes.
+var prefix = env("COYOTE_DOCKER_PREFIX", "coyote-test-dk-")
 
 // ---- docker helpers ----
 
@@ -151,6 +155,13 @@ func bindAddr(t *testing.T) string {
 	return gw
 }
 
+// dockerDesktop: the engine is Docker Desktop's (Mac, Windows), where
+// host.docker.internal is an address of the host an app outside can use.
+// On a Linux engine it is the docker0 bridge's, which only containers use.
+func dockerDesktop(t *testing.T) bool {
+	return strings.Contains(dockerT(t, time.Minute, "info", "--format", "{{.OperatingSystem}}"), "Docker Desktop")
+}
+
 // ---- the cluster ----
 
 type node struct {
@@ -161,10 +172,20 @@ type node struct {
 	// ctlPort, when set, is the control port (setup page and control
 	// panel), published on 127.0.0.1 only as docker/README.md says.
 	ctlPort int
+	// pfx replaces prefix in its container and volume names (the update
+	// tests use their own, upd-).
+	pfx string
 }
 
-func (n node) container() string { return prefix + n.name }
-func (n node) volume() string    { return prefix + n.name + "-data" }
+func (n node) prefix() string {
+	if n.pfx != "" {
+		return n.pfx
+	}
+	return prefix
+}
+
+func (n node) container() string { return n.prefix() + n.name }
+func (n node) volume() string    { return n.prefix() + n.name + "-data" }
 
 type rig struct {
 	t     *testing.T
@@ -448,17 +469,28 @@ func (r *rig) noZombies(n node) {
 	if comm != "tini" {
 		r.t.Errorf("%s: PID 1 is %q, want tini", n.name, comm)
 	}
-	out := dockerT(r.t, time.Minute, "exec", n.container(), "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null")
-	procs := 0
+	// A process can end between the shell listing /proc and cat reading
+	// its stat file; cat then exits 1 (seen on a Linux amd64 engine, 0.3.2 gate). That
+	// process is gone, so it is no zombie: tolerate the exit status, and
+	// instead require that PID 1's own line was read, so an empty or
+	// failed read can never pass as "no zombies".
+	out := dockerT(r.t, time.Minute, "exec", n.container(), "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null || true")
+	procs, sawInit := 0, false
 	for l := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		i := strings.LastIndexByte(l, ')')
 		if i < 0 || i+2 >= len(l) {
 			continue
 		}
 		procs++
+		if strings.HasPrefix(l, "1 (") {
+			sawInit = true
+		}
 		if l[i+2] == 'Z' {
 			r.t.Errorf("%s: zombie process: %s", n.name, l[:i+1])
 		}
+	}
+	if !sawInit || procs < 2 {
+		r.t.Fatalf("%s: the process list was not read (PID 1 seen: %v, %d processes):\n%s", n.name, sawInit, procs, out)
 	}
 	r.t.Logf("%s: PID 1 is %s, %d processes, no zombies", n.name, comm, procs)
 }

@@ -38,6 +38,7 @@ import {
   PROVIDERS,
   recommendation,
   SOURCE_SAFE,
+  moveBesideCommand,
   sourceShapeProblem,
   STOPPED_APP,
   WITNESS_TEXT,
@@ -193,6 +194,8 @@ function Flow({ source, setSource, view, reload }: { source: string; setSource: 
     text: string;
   } | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const version = useStore(store, (s) => s.version);
+  const inDocker = !!version?.container;
   const shape = sourceShapeProblem(source);
   const editing = !check || checkedFor !== source;
   const masked = useMemo(() => maskSource(source), [source]);
@@ -290,6 +293,11 @@ function Flow({ source, setSource, view, reload }: { source: string; setSource: 
               />
               <p id="mi-src-hint" class="hint">
                 {SOURCE_SAFE}
+                {inDocker && (
+                  <>
+                    {' '}CoyoteDB runs in Docker here: a database on this same computer is at <code>host.docker.internal</code> (Docker Desktop), not <code>localhost</code>.
+                  </>
+                )}
               </p>
               <div id="mi-src-msg" aria-live="polite">
                 {shape ? (
@@ -345,6 +353,7 @@ function Flow({ source, setSource, view, reload }: { source: string; setSource: 
           }}
           recheck={() => void runCheck()}
           edit={edit}
+          besideCmd={moveBesideCommand(source, inDocker, version?.container_id)}
         />
       )}
 
@@ -439,6 +448,8 @@ function CheckResult(p: {
   setReplace: (r: boolean) => void;
   recheck: () => void;
   edit: () => void;
+  /** The command line way to move it in next to `app`, under its own name. */
+  besideCmd: string;
 }) {
   const c = p.check;
   if (c.problem)
@@ -504,6 +515,21 @@ function CheckResult(p: {
               <input type="checkbox" checked={p.replace} disabled={p.checking} onChange={(e) => p.setReplace(e.currentTarget.checked)} />
               <span>Replace what is there (you confirm by typing the database name before anything is deleted)</span>
             </label>
+          )}
+          {notEmpty && (
+            <div>
+              <p class="small" style={{ margin: '12px 0 8px' }}>
+                To keep what is there, move this database in next to it, under its own name. This page moves only into <code>{c.into?.database ?? 'app'}</code>; the
+                command line can do it. In a terminal on this computer, run this and paste the connection string when it asks:
+              </p>
+              <CodeBlock title="Terminal" code={p.besideCmd} what="command">
+                <span class="prompt">$ </span>
+                {p.besideCmd}
+              </CodeBlock>
+              <p class="muted small" style={{ margin: '8px 0 0' }}>
+                It makes that database if it is missing. Your app then uses that name in place of <code>app</code> in its connection string.
+              </p>
+            </div>
           )}
         </fieldset>
       )}
@@ -808,7 +834,10 @@ function AppConnection({ database, step }: { database: string; step: string }) {
           </div>
           <CodeBlock title="Connection string" code={code} what="connection string" />
           <p class="muted small" style={{ margin: '10px 0 0' }}>
-            Every address is listed, so your app keeps working when one computer stops. <A href="/connect">Code for your language and the certificate →</A>
+            {conn && conn.hosts.length > 1
+              ? 'Every address is listed, so your app keeps working when one computer stops.'
+              : 'Your database runs on one computer, so it has one address.'}{' '}
+            <A href="/connect">Code for your language and the certificate →</A>
           </p>
         </>
       )}

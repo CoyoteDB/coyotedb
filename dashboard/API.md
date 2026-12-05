@@ -40,6 +40,7 @@ moves the main role.
     13a. [Moving a database in (M8)](#13a-moving-a-database-in-m8-d47-d72)
 14. [Coding agents / MCP (M7)](#14-coding-agents--mcp-m7)
 15. [Version](#15-version)
+    15a. [Updating (D90)](#15a-updating-d90)
 16. [Static files](#16-static-files)
 17. [Error codes](#17-error-codes)
 18. [Go-side checklist](#18-go-side-checklist)
@@ -281,7 +282,9 @@ Ends the session. 204 and `Set-Cookie: coyote_session_<port>=; Max-Age=0`.
 | POST | `/v1/session` | new | yes | Exchange a sign-in token for a session cookie |
 | GET | `/v1/session` | new | yes | Current session + CSRF token |
 | DELETE | `/v1/session` | new | yes | Sign out |
-| GET | `/v1/version` | new | yes (+ `features`) | Program and Postgres versions, what is built |
+| GET | `/v1/version` | new | yes (+ `features`, `container`, `container_id`) | Program and Postgres versions, what is built |
+| GET | `/v1/sign-in-help` | new (D89) | yes, **no session needed** | `{container, container_id}` (both absent outside a container): the sign-in page's command. Nothing about the database |
+| GET | `/v1/update` | new (D90) | yes | The update line for Docker, release notes and update steps (§15a) |
 | GET | `/v1/setup` | new | partly: always `member` | Fresh / creating / joining / member / failed / left / removed |
 | GET | `/v1/addresses` | new | yes | Address suggestions (netdetect) |
 | POST | `/v1/setup/check-invite` | new | decode only, `probe` always `null` | Validate an invite code |
@@ -679,7 +682,7 @@ status` prints the same (`--details` for the long form).
 | `lag_seconds` | number \| null | *new* | `pg_stat_replication.replay_lag` in seconds, copies only. |
 | `eligible` | bool | *new* | May become the main node in a planned switch right now (in R, streaming, caught up enough). |
 | `eligible_reason` | string, optional | *new* | Why not, in plain words, when `eligible` is false for a data copy. |
-| `agent_version` | string, optional | *new* | That node's `coyote` version. |
+| `agent_version` | string, optional | *new* | That node's `coyote` version, from its own report (D90). Absent for a member on a release before 0.3.3 (it does not report one) and for a member that does not answer (`reachable: false`, no `report`). |
 
 **`nodes[].report`** — `NodeReport` (exists, unchanged). The dashboard uses:
 `state` (`primary`, `standby`, `witness`, `cloning`, `rejoining`,
@@ -1105,6 +1108,23 @@ strings the page builds.
 The dashboard builds connection strings and driver snippets from these parts
 (`src/lib/snippets.ts`); the multi-host form adds
 `target_session_attrs=read-write`.
+
+`outside` (D89), only in a Docker or Podman container: `{hosts, dropped,
+from_env, error}`, the addresses an app outside the container uses,
+picked as `coyote conninfo` picks them (`agent.OutsideHere`):
+`COYOTE_APP_HOSTS` when set (`from_env: true`, ports are the published
+ones), else `hosts` above minus the ones only containers use (`dropped`).
+`hosts: []` when none is known here; `error` when `COYOTE_APP_HOSTS` is not
+HOST:PORT. With `hosts`, the page's "all addresses" string is the one
+`coyote conninfo` prints (`sslrootcert=./coyote-ca.crt`, copied out with
+`docker cp <container_id>:/data/coyote/ca.crt ./coyote-ca.crt`).
+
+Times in agent-written texts (D89): the agent writes them on its own
+clock (UTC in a container) and sends each as written next to the time:
+`problems[].since_text` (with `since`), `health.copies_since_text` (with
+`cluster.standby_eligible_since`), `backup.problem_at_text` (with
+`problem_at`). The panel replaces the written form with the browser's
+time.
 
 ### `POST /v1/connection/reveal` — new
 
@@ -1687,6 +1707,37 @@ saying "Nothing to do".
 
 ---
 
+## 15a. Updating (D90)
+
+### `GET /v1/update` — new
+
+Session or token, like the other `GET`s; a member only (409 `not_set_up`
+before). The line that updates CoyoteDB in Docker: the same line on every
+computer, pasted once per computer.
+
+```json
+{ "line": "docker run --rm -u 0 -v /var/run/docker.sock:/var/run/docker.sock coyotedb/coyote:VERSION update",
+  "placeholder": "VERSION",
+  "image": "coyotedb/coyote",
+  "release_notes": "https://github.com/CoyoteDB/coyotedb/releases",
+  "docs": "https://coyotedb.com/docs/docker/#updating-to-a-new-version" }
+```
+
+The panel puts the version the person types (or the highest one a member
+already runs, `nodes[].agent_version`) in place of `placeholder`; it never
+hard-codes the image or the links, and never asks the internet which
+version is newest. Order: copies (data members that are not the main
+node), then witnesses, the main node last. On the main node the line
+refuses while another member runs an older version, then switches over to
+an updated copy by itself before it updates. A main node that reports no
+version (before 0.3.3) cannot see what the others run: once every other
+member is updated, its line gets `--yes`. A member holding the data alone
+is down for the restart and the line asks for `--yes`. Several CoyoteDB
+containers on one computer: `--name CONTAINER`. Outside Docker (no
+`container` in §15) the panel shows the order and links to `docs`.
+
+---
+
 ## 16. Static files
 
 - `GET /assets/*` and other files present in the embedded `dist/`: served
@@ -1859,7 +1910,8 @@ safety rule.
   Loopback only (D36).
 - **Status:** `lag_seconds` is `0` when a copy's flushed WAL equals the main
   node's and `null` otherwise (replay lag is not collected yet).
-  `agent_version` is set for this node only. `last_seen` is when *this* agent
+  `agent_version` is set for every member whose agent reports it (D90,
+  from 0.3.3; before that, for this node only). `last_seen` is when *this* agent
   last got a status answer from that node (`null` until the first one since
   it started). `health.switching` shows a planned switch only while this
   agent runs it (a switch started on another node is not shown here), and an

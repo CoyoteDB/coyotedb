@@ -6,7 +6,7 @@ is lost. Your apps connect as they always do.
 
 Website: https://coyotedb.com
 
-> **Version 0.3.2.** Test it with your own app before you
+> **Version 0.3.3.** Test it with your own app before you
 > trust it with data you cannot lose, and keep backups (they are on by default).
 
 ## What it is
@@ -29,7 +29,7 @@ Website: https://coyotedb.com
 
 The image is on Docker Hub as `coyotedb/coyote`, for 64-bit Intel/AMD
 (amd64) and ARM (arm64) hosts: Linux with Docker, or Docker Desktop on
-Windows and macOS (Apple silicon and Intel). Tags: `0.3.2` (this release;
+Windows and macOS (Apple silicon and Intel). Tags: `0.3.3` (this release;
 use the same version on every computer), `latest` (the newest release),
 `edge` (the main branch, not a release).
 
@@ -39,7 +39,7 @@ use the same version on every computer), `latest` (the newest release),
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 127.0.0.1:7480:7480 -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 setup
+  coyotedb/coyote:0.3.3 setup
 ```
 
 Then get the sign-in link and open it in a browser on that computer:
@@ -60,7 +60,7 @@ address of this computer that the others can reach):
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 up --name node1 --advertise 192.168.1.10:7481
+  coyotedb/coyote:0.3.3 up --name node1 --advertise 192.168.1.10:7481
 
 docker exec coyote coyote invite     # one-time code for the next computer
 ```
@@ -72,7 +72,7 @@ docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
   -e COYOTE_INVITE=coyote-XXXX... \
-  coyotedb/coyote:0.3.2 join --name node2 --advertise 192.168.1.11:7481
+  coyotedb/coyote:0.3.3 join --name node2 --advertise 192.168.1.11:7481
 ```
 
 Then:

@@ -99,6 +99,9 @@ func TestSessionStorePublicAndBearerOnly(t *testing.T) {
 		{"GET", "/v1/session", false, false},
 		{"GET", "/v1", false, false},
 		{"GET", "/v1/status", false, false},
+		{"GET", "/v1/sign-in-help", true, false}, // the container's kind and ID only (D89)
+		{"POST", "/v1/sign-in-help", false, false},
+		{"GET", "/v1/version", false, false},
 		{"POST", "/v1/session/links", false, true},
 		{"GET", "/v1/conninfo", false, true},
 		{"GET", "/v1/conninfo/reader", false, true},

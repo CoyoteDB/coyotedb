@@ -8,8 +8,14 @@
 //   - On any change of epoch (or of the primary) every piped client
 //     connection is closed, both directions, at once.
 //   - A node whose last quorum contact is older than the lease has no
-//     trustworthy view: new connections are refused promptly (so a
-//     multi-host connection string moves on) and existing ones are dropped.
+//     trustworthy view: new connections are refused promptly and existing
+//     ones are dropped.
+//   - With OpenWhenTrusted, the port is not open at all until the view is
+//     first trustworthy, so a client of a computer that is still starting
+//     gets "connection refused", which a multi-host client (libpq, pgx)
+//     moves past to the next host. A connection that is accepted and then
+//     closed before the session starts is an error libpq does not move
+//     past, whatever is sent first (seen with libpq 18, 2026-12-05).
 //   - Before an upstream is used in an epoch, a Verifier checks over a fresh
 //     connection that it really is a primary (pg_is_in_recovery() = false).
 //     The result is cached for that (epoch, node).
@@ -114,6 +120,12 @@ type Config struct {
 	// Listeners, if set, are used instead of ListenAddrs (tests, or a
 	// caller that wants to open the sockets itself). The proxy closes them.
 	Listeners []net.Listener
+	// OpenWhenTrusted opens ListenAddrs only once the view is first
+	// trustworthy (and keeps them open after). Until then nothing listens:
+	// a client is refused by the operating system and a multi-host client
+	// tries the next host. A failed open is retried; New does not fail on
+	// it. Not used with Listeners.
+	OpenWhenTrusted bool
 
 	Router   Router
 	Dial     DialFunc
@@ -158,6 +170,9 @@ func (c *Config) normalize() error {
 	}
 	if len(c.ListenAddrs) == 0 {
 		c.ListenAddrs = []string{DefaultListen}
+	}
+	if c.OpenWhenTrusted && len(c.Listeners) > 0 {
+		return errors.New("proxy: OpenWhenTrusted opens ListenAddrs itself; it cannot be used with Listeners")
 	}
 	def := func(d *time.Duration, v time.Duration) {
 		if *d == 0 {
@@ -244,6 +259,7 @@ type Proxy struct {
 	drained  chan struct{} // closed when closing and conns == 0
 
 	lastTimeoutLog atomic.Int64 // unix nanos of the last wait-timeout warning
+	lastOpenLog    time.Time    // last failed open said (OpenWhenTrusted); under refMu
 
 	wg sync.WaitGroup
 }
@@ -257,16 +273,10 @@ func New(cfg Config) (*Proxy, error) {
 		return nil, err
 	}
 	lns := cfg.Listeners
-	if len(lns) == 0 {
-		for _, a := range cfg.ListenAddrs {
-			ln, err := net.Listen("tcp", a)
-			if err != nil {
-				for _, l := range lns {
-					l.Close()
-				}
-				return nil, listenError(a, err)
-			}
-			lns = append(lns, ln)
+	if len(lns) == 0 && !cfg.OpenWhenTrusted {
+		var err error
+		if lns, err = listenAll(cfg.ListenAddrs); err != nil {
+			return nil, err
 		}
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -275,15 +285,69 @@ func New(cfg Config) (*Proxy, error) {
 		verify: map[verifyKey]*verifyState{}, sessions: map[*session]struct{}{},
 		wake: make(chan struct{}), drained: make(chan struct{}),
 	}
-	p.refresh()
+	if !cfg.OpenWhenTrusted {
+		for _, ln := range lns {
+			p.wg.Add(1)
+			go p.acceptLoop(ln)
+		}
+		p.log.Info("proxy listening", "addrs", p.addrStrings())
+	} else {
+		p.log.Info("proxy: the client port opens once this computer has a trustworthy view of the cluster", "addrs", cfg.ListenAddrs)
+	}
+	p.refresh() // with OpenWhenTrusted, opens the port if the view is trusted already
 	p.wg.Add(1)
 	go p.monitor()
+	return p, nil
+}
+
+func listenAll(addrs []string) ([]net.Listener, error) {
+	var lns []net.Listener
+	for _, a := range addrs {
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			for _, l := range lns {
+				l.Close()
+			}
+			return nil, listenError(a, err)
+		}
+		lns = append(lns, ln)
+	}
+	return lns, nil
+}
+
+// openOnce opens ListenAddrs and starts accepting, the first time the view
+// is trustworthy (OpenWhenTrusted). Called from refresh, under refMu.
+func (p *Proxy) openOnce() {
+	p.mu.Lock()
+	done := len(p.lns) > 0 || p.closing
+	p.mu.Unlock()
+	if done {
+		return
+	}
+	lns, err := listenAll(p.cfg.ListenAddrs)
+	if err != nil {
+		// Retried at the next refresh; said at most every 10 s.
+		if time.Since(p.lastOpenLog) >= 10*time.Second {
+			p.lastOpenLog = time.Now()
+			p.log.Warn("proxy: cannot open the client port yet; retrying", "err", err)
+		}
+		return
+	}
+	p.mu.Lock()
+	if p.closing {
+		p.mu.Unlock()
+		for _, ln := range lns {
+			ln.Close()
+		}
+		return
+	}
+	p.lns = lns
 	for _, ln := range lns {
 		p.wg.Add(1)
 		go p.acceptLoop(ln)
 	}
+	p.mu.Unlock()
 	p.log.Info("proxy listening", "addrs", p.addrStrings())
-	return p, nil
 }
 
 func listenError(addr string, err error) error {
@@ -293,8 +357,11 @@ func listenError(addr string, err error) error {
 	return fmt.Errorf("proxy: listen %s: %w", addr, err)
 }
 
-// Addrs returns the listen addresses.
+// Addrs returns the listen addresses (none yet with OpenWhenTrusted
+// before the view was first trustworthy).
 func (p *Proxy) Addrs() []net.Addr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	out := make([]net.Addr, len(p.lns))
 	for i, ln := range p.lns {
 		out[i] = ln.Addr()
@@ -303,9 +370,10 @@ func (p *Proxy) Addrs() []net.Addr {
 }
 
 func (p *Proxy) addrStrings() []string {
-	out := make([]string, len(p.lns))
-	for i, ln := range p.lns {
-		out[i] = ln.Addr().String()
+	as := p.Addrs()
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = a.String()
 	}
 	return out
 }
@@ -347,8 +415,9 @@ func (p *Proxy) Shutdown(ctx context.Context) error {
 		close(p.drained)
 	}
 	p.wakeLocked()
+	lns := p.lns
 	p.mu.Unlock()
-	for _, ln := range p.lns {
+	for _, ln := range lns {
 		ln.Close()
 	}
 	var err error
@@ -500,6 +569,9 @@ func (p *Proxy) refresh() {
 	}
 	for _, s := range dropped {
 		s.close()
+	}
+	if trusted && p.cfg.OpenWhenTrusted {
+		p.openOnce()
 	}
 }
 

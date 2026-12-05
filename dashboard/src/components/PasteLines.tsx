@@ -64,7 +64,35 @@ export function PasteLines({ paste, role, inDocker }: { paste: Paste; role: Role
           {place === 'desktop' &&
             'For Docker Desktop on a Mac or Windows: paste it in the Mac Terminal, or in PowerShell on Windows (not cmd). Port 7481 of that computer must be free and reachable from your other computers; your database finds the address it sees that computer at, and the container takes that computer’s name, so there is nothing to fill in.'}
         </p>
+        {(place === 'docker' || place === 'desktop') && (
+          <>
+            <p class="small" style={{ margin: '10px 0 0' }}>
+              <strong>Run it on the other computer, not on this one.</strong> Two on one computer do not keep you up: if it stops, both stop. And where this CoyoteDB
+              publishes {witness ? 'port 7481' : 'ports 5432 and 7481'}, as CoyoteDB’s Docker lines do, the line stops with “port is already allocated”.
+            </p>
+          </>
+        )}
       </div>
+      {(place === 'docker' || place === 'desktop') && (
+          <>
+            {paste.docker_name && (
+              <details style={{ marginTop: '10px' }}>
+                <summary class="linkish">If it did not work</summary>
+                <p class="muted small" style={{ margin: '8px 0' }}>
+                  When the line stops with an error (for example “port is already allocated”), Docker can leave a container behind that never started, and the next try
+                  stops with “name is already in use”. Remove it on that computer, then paste the line again:
+                </p>
+                <CodeBlock title="Terminal" code={`docker rm ${paste.docker_name}`} what="command">
+                  <span class="prompt">$ </span>
+                  docker rm {paste.docker_name}
+                </CodeBlock>
+                <p class="muted small" style={{ margin: '8px 0 0' }}>
+                  Without <code>-f</code>, Docker removes only a container that is not running, so it cannot remove a CoyoteDB that runs. Its data volume is kept.
+                </p>
+              </details>
+            )}
+          </>
+      )}
       {place !== 'docker' && (
         <details style={{ marginTop: '12px' }}>
           <summary class="linkish">Mac, Windows or Linux, in that window only (no administrator rights needed)</summary>

@@ -31,6 +31,39 @@ the string as an argument (`coyote migrate "postgresql://..."`) also works,
 but then other users of the computer can see it while the command runs, and
 it lands in your shell history; the command says so.
 
+### Into a database other than `app`
+
+The control panel moves into `app` only. To move a second app's database in
+next to it (run on 2026-12-03: a real app's database, 110 tables), name the target:
+
+```bash
+coyote migrate --database wiki
+```
+
+The database is made if it is missing, and belongs to the app role. The
+string printed at the end ends in `/wiki`; the app logs in as `app`.
+
+### When CoyoteDB runs in Docker
+
+Run the command in the container with `docker exec`. Inside a container,
+`localhost` is the container itself, not your computer, so a database on
+your computer named `localhost` or `127.0.0.1` refuses the connection.
+
+- **Docker Desktop (Mac, Windows):** use `host.docker.internal` instead of
+  `localhost` (run on 2026-12-03: `host.docker.internal:55432` worked where
+  `localhost:55432` was refused).
+- **Linux:** use the computer's own network address, and let that
+  PostgreSQL accept connections there (`listen_addresses`, `pg_hba.conf`).
+  Not run yet on Linux.
+
+A refused connection to `localhost` in a Docker container says this in the
+error, on the command line and on the control panel's Check (D87).
+
+At the end, `coyote migrate` prints the cluster's own string. For an app
+outside Docker run `coyote conninfo` in the container: it prints the string
+for outside and the `docker cp` line that copies the certificate out
+(D87).
+
 ## From the control panel
 
 Open the control panel (`coyote dashboard`), choose **Move a database in**,
@@ -44,6 +77,9 @@ fix. Then pick:
   database while the cluster follows every change; **Switch** takes
   seconds. Same as `--live` and `--cutover`. Start it on the main node's
   computer; the page says which one.
+
+The page moves into the `app` database; for another one use `coyote migrate
+--database NAME` (above).
 
 **Cancel** stops a move at any point and removes what it made. Only one
 move runs on a cluster at a time (the page and the command line both say

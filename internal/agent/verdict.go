@@ -55,7 +55,13 @@ type ComputerRow struct {
 }
 
 // StatusVerdict is the plain answer for a status (pure; unit-tested).
-func StatusVerdict(s DashStatus, now time.Time) Verdict {
+func StatusVerdict(s DashStatus, now time.Time) Verdict { return StatusVerdictIn(s, now, "") }
+
+// StatusVerdictIn is StatusVerdict as said in a container: rt is
+// netdetect.Runtime of this computer's container ("docker", "podman", or
+// "" outside one), and a computer that does not answer is then started
+// again with `docker start` rather than `coyote up` (D89).
+func StatusVerdictIn(s DashStatus, now time.Time, rt string) Verdict {
 	res := func(tone, sentence, next string) Verdict {
 		return Verdict{Tone: tone, Label: toneLabel[tone], Sentence: sentence, Next: next}
 	}
@@ -91,9 +97,11 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 		case sw.Step == "waiting_lease":
 			wait := " shortly"
 			if sw.TakeoverInMS != nil {
-				wait = " in about " + plainDuration(time.Duration(*sw.TakeoverInMS)*time.Millisecond)
+				if left := time.Duration(*sw.TakeoverInMS) * time.Millisecond; left >= 500*time.Millisecond {
+					wait = " in about " + plainDuration(left)
+				} // under that: "shortly" (seen 2026-12-04: "in about less than a second")
 			}
-			return res(ToneSwitching, fmt.Sprintf("%s stopped responding. Another computer takes over by itself%s.", sw.From, wait),
+			return res(ToneSwitching, fmt.Sprintf("%s, the main computer, stopped responding. The others are choosing a new main computer; one takes over by itself%s.", sw.From, wait),
 				"Nothing to do: wait a moment and run this again.")
 		}
 		return res(ToneSwitching, fmt.Sprintf("%s is taking over from %s.", orText(sw.To, "A copy"), sw.From), "")
@@ -223,10 +231,10 @@ func StatusVerdict(s DashStatus, now time.Time) Verdict {
 			}
 			if len(away) > 1 {
 				return res(ToneAttention, fmt.Sprintf("%s are not responding. Your data is still on %s.", andList(away), plural(left, "computer", "computers")),
-					fmt.Sprintf("Start %s again (%s up on those computers), or check their network.", andList(away), cmdName))
+					startAgainText(away, rt)+", or check their network.")
 			}
 			return res(ToneAttention, fmt.Sprintf("%s is not responding. Your data is still on %s.", m.Name, plural(left, "computer", "computers")),
-				fmt.Sprintf("Start %s again (%s up on that computer), or check its network.", m.Name, cmdName))
+				startAgainText([]string{m.Name}, rt)+", or check its network.")
 		case m.Status == cluster.StatusNeedsReclone && (m.Report == nil || m.Report.State != "cloning"):
 			return res(ToneAttention, fmt.Sprintf("%s was away too long to catch up. It copies all the data again; this starts by itself.", m.Name), "")
 		case m.Role == string(cluster.RoleData) && !m.Primary && m.Report != nil && m.Report.State == "standby" && m.Replication == "not connected" && !m.This:
@@ -350,6 +358,42 @@ func computerState(m MemberView, role string, mainDown bool) string {
 	return "following live, " + lag
 }
 
+// startAgainText is "Start NAMES again (how)", the next step for
+// computers that do not answer. In a container (rt "docker" or "podman")
+// they most likely run in containers too, started with `docker start`;
+// this computer cannot see their names, so it gives the name the Docker
+// commands CoyoteDB prints use and says where the real one is listed
+// (`docker ps -a`: a stopped container is not in plain `docker ps`).
+func startAgainText(names []string, rt string) string {
+	switch {
+	case rt != "" && len(names) == 1:
+		return fmt.Sprintf("Start %s's container again (%s)", names[0], dockerStartHow(rt, false))
+	case rt != "":
+		return fmt.Sprintf("Start the containers of %s again (%s)", andList(names), dockerStartHow(rt, true))
+	case len(names) == 1:
+		return fmt.Sprintf("Start %s again (%s up on that computer)", names[0], cmdName)
+	}
+	return fmt.Sprintf("Start %s again (%s up on those computers)", andList(names), cmdName)
+}
+
+// nodeUnreachableFix is node_unreachable's fix in a container (rt as for
+// startAgainText), "" elsewhere (the catalog's text, with `coyote up`).
+func nodeUnreachableFix(rt string) string {
+	if rt == "" {
+		return ""
+	}
+	return "Start its container again (" + dockerStartHow(rt, false) + "). If the computer is off or asleep, switch it on."
+}
+
+// dockerStartHow is how a stopped container is started again, on the
+// computer that runs it: the one place these words are made.
+func dockerStartHow(rt string, many bool) string {
+	if many {
+		return fmt.Sprintf("%s start %s on each computer, or the names %s ps -a shows there", rt, cmdName, rt)
+	}
+	return fmt.Sprintf("%s start %s on its computer, or the name %s ps -a shows there", rt, cmdName, rt)
+}
+
 // cmdName is the program's name in sentences.
 const cmdName = "coyote"
 
@@ -469,15 +513,16 @@ func plainDuration(d time.Duration) string {
 	return plural(h, "hour", "hours")
 }
 
-// clockText is "14:05" today, "Jan 2 14:05" another day (local time).
+// clockText is "14:05 CET" today, "Jan 2 14:05 CET" another day (local
+// time with its zone: a container without a time zone says UTC).
 func clockText(t, now time.Time) string {
 	t, now = t.Local(), now.Local()
 	y1, m1, d1 := t.Date()
 	y2, m2, d2 := now.Date()
 	if y1 == y2 && m1 == m2 && d1 == d2 {
-		return t.Format("15:04")
+		return t.Format("15:04 MST")
 	}
-	return t.Format("Jan 2 15:04")
+	return t.Format("Jan 2 15:04 MST")
 }
 
 // humanSize is "12.0 MB".

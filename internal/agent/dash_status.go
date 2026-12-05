@@ -167,6 +167,9 @@ func extendStatus(st cluster.State, s Status, lastSeen map[string]time.Time, ver
 			t := t.UTC().Truncate(time.Second)
 			dm.LastSeen = &t
 		}
+		if n.Report != nil {
+			dm.AgentVersion = n.Report.Version // every member that reports it (D90)
+		}
 		if n.This {
 			dm.AgentVersion = version
 		}
@@ -178,7 +181,69 @@ func extendStatus(st cluster.State, s Status, lastSeen map[string]time.Time, ver
 		out.Nodes = append(out.Nodes, dm)
 	}
 	out.Health = extendHealth(st, s, planned, now)
+	if out.Health.Switching == nil {
+		out.Health.Switching = pendingTakeover(st, s, lastSeen[st.PrimaryID], now)
+	}
 	return out
+}
+
+// pendingTakeover is the status view (D87) of the moments right after the
+// main computer stops, before the leader's controller says
+// "waiting_lease": during a Raft election this computer still names the
+// old leader or none (no controller report, or no_quorum), and a newly
+// elected controller counts the lease from its own election, so its view
+// says the lease is healthy for the first seconds. Without this, status
+// said "Down: X, the main computer, is not responding. Start X again"
+// while the others were already choosing a new main computer.
+//
+// It only reads; the controller decides exactly as before. A takeover is
+// reported as coming only while it is plausible: the main computer is
+// another computer that does not answer this one, it answered this one
+// within the last lease limit plus one status round (so the claim never
+// outlives the time a takeover takes), more than two computers (or two
+// and a witness), the copies are eligible (not running on one copy), a
+// majority of the voting computers answer this one, and no controller
+// has said why it will not take over.
+func pendingTakeover(st cluster.State, s Status, mainSeen time.Time, now time.Time) *Switching {
+	if st.PrimaryID == "" || twoDataNoWitness(st) || !st.StandbyEligible || mainSeen.IsZero() {
+		return nil
+	}
+	var mainGoneHere bool
+	voters, answering := 0, 0
+	for _, n := range s.Nodes {
+		if n.ID == st.PrimaryID {
+			mainGoneHere = !n.This && !n.Reachable
+		}
+		if n.Suffrage == string(cluster.Voter) {
+			voters++
+			if n.This || n.Reachable {
+				answering++
+			}
+		}
+	}
+	if !mainGoneHere || answering*2 <= voters {
+		return nil
+	}
+	limit := controller.LeaseLimit(st, controller.DefaultMargin)
+	if now.Sub(mainSeen) > limit+recordEvery {
+		return nil
+	}
+	c := s.Controller
+	switch failoverCode(st, s) {
+	case "", "no_quorum":
+	default:
+		return nil // the controller says what happens (or why not)
+	}
+	sw := &Switching{Kind: "automatic", From: s.Cluster.PrimaryName, StartedAt: mainSeen.UTC().Truncate(time.Second), Step: "waiting_lease"}
+	// The leader has not seen a renewal for three renew intervals (the
+	// main computer renews every interval): it has stopped renewing, and
+	// the countdown is the controller's own.
+	if c != nil && c.View.LeaseAge >= 3*st.Settings.LeaseRenewInterval {
+		left := max(limit-c.View.LeaseAge, 0).Milliseconds()
+		sw.TakeoverInMS = &left
+		sw.StartedAt = now.Add(-c.View.LeaseAge).UTC().Truncate(time.Second)
+	}
+	return sw
 }
 
 // eligibility mirrors the checks of a planned switch (runSwitch with

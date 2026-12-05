@@ -48,7 +48,9 @@ func TestAddressGoneProblem(t *testing.T) {
 	if p.Address == nil || !slices.Equal(p.Address.Suggested, []string{"192.168.1.35:7481"}) || !slices.Equal(p.Address.UnreachableFrom, []string{"node1"}) {
 		t.Fatalf("address facts: %+v", p.Address)
 	}
-	for _, s := range []string{"192.168.1.20:7481", "192.168.1.35:7481", "node1 cannot get a report", "2026-11-24 14:02:10 UTC"} {
+	// Times are this computer's local time with its zone (D87).
+	since := now.Add(-time.Minute).Local().Format("2006-01-02 15:04:05 MST")
+	for _, s := range []string{"192.168.1.20:7481", "192.168.1.35:7481", "node1 cannot get a report", since} {
 		if !strings.Contains(strings.Join(p.Evidence, "\n"), s) {
 			t.Fatalf("evidence misses %q: %q", s, p.Evidence)
 		}

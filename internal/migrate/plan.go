@@ -112,14 +112,21 @@ func buildPlan(in planInput) plan {
 	}
 
 	// Size.
-	rows := 0.0
+	// The row count is PostgreSQL's own estimate. A table it never
+	// analysed has none (-1), and the sum would then be far too low (a
+	// fresh app database showed "about 12 rows" for 74, 2026-12-05), so
+	// the estimate is shown only when every table has one. The real
+	// count is shown after the copy.
+	rows, noEstimate := 0.0, false
 	for _, t := range src.tables {
 		if t.Rows > 0 {
 			rows += t.Rows
+		} else if t.Rows < 0 {
+			noEstimate = true
 		}
 	}
 	sz := fmt.Sprintf("%s, %d %s", humanBytes(src.size), len(src.tables), plural(len(src.tables), "table", "tables"))
-	if rows > 0 {
+	if rows > 0 && !noEstimate {
 		sz += ", about " + humanCount(rows) + " rows"
 	}
 	if src.largeObjs > 0 {

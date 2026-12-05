@@ -92,6 +92,19 @@ func TestManyComputersVerdicts(t *testing.T) {
 		}
 		t.Logf("%s:\n  %s: %s\n  Next: %s", c.name, v.Label, v.Sentence, v.Next)
 	}
+	// In Docker the others are started with docker start (D89); this
+	// computer cannot see their names.
+	for _, c := range []struct {
+		s    DashStatus
+		next string
+	}{
+		{world5("node-a", "node-c"), "Start node-c's container again (docker start coyote on its computer, or the name docker ps -a shows there), or check its network."},
+		{world5("node-a", "node-c", "node-e"), "Start the containers of node-c and node-e again (docker start coyote on each computer, or the names docker ps -a shows there), or check their network."},
+	} {
+		if v := StatusVerdictIn(c.s, now, "docker"); v.Next != c.next {
+			t.Errorf("docker:\n got  %q\n want %q", v.Next, c.next)
+		}
+	}
 }
 
 // failover_waiting_for comes from the leader's controller, only for

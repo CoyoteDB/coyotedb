@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"time"
@@ -65,6 +66,9 @@ func cmdDashboard(args []string, stdout, stderr io.Writer) int {
 		// D68: there is no browser in a container; the browser is on the
 		// computer that runs it, through -p 127.0.0.1:PORT:PORT.
 		fmt.Fprintf(stdout, "Open this link in a browser on the computer that runs this container (it works once, for 2 minutes):\n\n%s\n", link.URL)
+		if note := publishedPortNote(link.URL); note != "" {
+			fmt.Fprintf(stdout, "\n%s\n", note)
+		}
 		return 0
 	}
 	if opened {
@@ -73,6 +77,21 @@ func cmdDashboard(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Open this link in a browser on this computer (it works once, for 2 minutes):\n\n%s\n", link.URL)
 	}
 	return 0
+}
+
+// publishedPortNote is the one sentence under a sign-in link printed in a
+// container (D89): the container cannot see which port of the computer
+// its control panel is published on, and the panel answers only under its
+// own port number (the Host check against DNS rebinding, internal/control),
+// so the link works only where the port is published under the same
+// number.
+func publishedPortNote(link string) string {
+	u, err := url.Parse(link)
+	if err != nil || u.Port() == "" {
+		return ""
+	}
+	p := u.Port()
+	return fmt.Sprintf("The link works only if this container's port %s is published under the same number, as -p 127.0.0.1:%s:%s.", p, p, p)
 }
 
 // openBrowser starts the system's URL opener directly (never through a

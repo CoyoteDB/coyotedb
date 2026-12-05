@@ -104,6 +104,22 @@ export function nameProblem(s: string): string | null {
   return null;
 }
 
+/**
+ * The name the setup page starts with. In a container the agent suggests
+ * its host name, which Docker sets to the container's ID (12 hex digits)
+ * unless the container was started with --hostname: then the field starts
+ * empty, for a name the person will recognise.
+ */
+export function startName(suggested: string, inContainer: boolean): string {
+  if (inContainer && isContainerId(suggested)) return '';
+  return suggested || 'node';
+}
+
+/** Docker's default host name for a container: the first 12 hex digits of its ID. */
+export function isContainerId(s: string): boolean {
+  return /^[0-9a-f]{12}$/.test(s);
+}
+
 /** Turn anything typed into a valid name, as pg.SanitizeName does. */
 export function sanitizeName(s: string): string {
   const out = s

@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.3.3 (2026-12-05)
+
+**New**
+- Update in Docker with one line, the same on every computer:
+  `docker run --rm -u 0 -v /var/run/docker.sock:/var/run/docker.sock coyotedb/coyote:X.Y.Z update`.
+  Paste it on each computer in the order it prints (the copies, the
+  witness, the main computer last). On the main computer it first
+  switches over to an updated copy by itself. It checks that the
+  database is healthy and the order is right before it touches anything,
+  makes the container again with every setting it had (only the image
+  changes), keeps the old container aside until the new one is back, and
+  never goes back to an older version on data a newer one ran on. If it
+  stops halfway, run the line again. Docker Compose setups get the
+  Compose steps printed instead. The manual steps still work.
+- The control panel has an Update page: each computer's version, the
+  order, which are done, and the line for the next one. The Overview
+  says when the computers run different versions. Nothing is fetched
+  from the internet.
+- `coyote status --json` and the panel show each computer's version.
+
+**Changed**
+- In Docker, `coyote conninfo` prints the string for an app outside the
+  container, with the `docker cp` line for the certificate (`--inside`
+  gives the old one). `COYOTE_APP_HOSTS` tells it the outside addresses
+  when the computers know each other only by container names.
+- `coyote status` on a copy right after the main computer stops says the
+  others are choosing a new main computer, instead of "Down".
+- Moving in from `localhost` inside Docker says to use
+  `host.docker.internal` (Docker Desktop) or the computer's address.
+- Times on the command line and in the control panel are local, with the
+  zone.
+- Connect your app: the Node.js (pg) snippet tries each computer, so the
+  app keeps working when the main computer changes; Prisma and Rails say
+  plainly what they support. In Docker the panel prints the `docker exec`
+  and `docker cp` lines, and the sign-in page the Docker sign-in command.
+- Connect your app: every snippet on the page was run as printed against
+  three computers in Docker, through a takeover, with the certificate
+  checked. The Rails tab now says to leave `DATABASE_URL` unset (Rails
+  reads it first and stops on a string with several computers); the
+  Prisma tab says it carries on when another computer stops and connects
+  again by itself once its own computer is back.
+
+**Fixed**
+- In Docker on a network whose addresses look like a home network
+  (192.168.x or 10.x: a network you made with `--subnet`, or one Docker
+  hands out once its usual range is used up), the control panel could
+  not be opened from the computer, while the log said it could. It now
+  opens like on Docker's default network. With `--network host` it stays
+  on the computer only, as before.
+- A computer that is starting no longer takes and then drops new
+  database connections in its first second or two: its port stays
+  closed until it is back in contact with the others, so psql and other
+  apps given every computer's address go on to the next one instead of
+  failing.
+- The update line run without `--name` lists only CoyoteDB computers,
+  not one-off helper containers that have finished, and its example
+  names one it can update.
+- Connect your app, `.env` tab: says to leave the quotes out for
+  `docker run --env-file`, which keeps them as part of the string.
+- In Docker, when `coyote conninfo` cannot know the address an app
+  outside uses (the computers reach each other by container names, or by
+  `host.docker.internal` on Linux), it now gives the exact
+  `docker exec -e COYOTE_APP_HOSTS=...` line to run and the `-e` to add
+  when making the container, and names each address once.
+
+**Updating from 0.3.2**
+- The normal update, or the new line. From 0.3.2 or
+  earlier the main computer cannot yet see the other computers'
+  versions, so on it the line asks you to confirm with `--yes` that the
+  others are done.
+
 ## 0.3.2 (2026-12-04)
 
 0.3.1's Docker image was published without the control panel; 0.3.2 puts

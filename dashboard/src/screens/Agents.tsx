@@ -4,7 +4,9 @@
 // reads its access from the data folder like every coyote command. This
 // page only explains, so it calls no API.
 import { Fragment, type ComponentChildren } from 'preact';
+import { ContainerNote } from '../components/ContainerNote';
 import { A, CodeBlock, Notice } from '../components/ui';
+import { containerRef, dockerCopyCa } from '../lib/docker';
 import { hasFeature } from '../lib/features';
 import { useStore } from '../lib/store';
 import { store } from '../state';
@@ -74,7 +76,7 @@ export function Agents() {
       </>
     );
   }
-  return version.container ? <InDocker head={head} /> : <OnComputer head={head} />;
+  return version.container ? <InDocker head={head} containerId={version.container_id ?? null} /> : <OnComputer head={head} />;
 }
 
 function OnComputer({ head }: { head: ComponentChildren }) {
@@ -128,16 +130,20 @@ const CURSOR_JSON = `{
     "coyotedb": { "command": "docker", "args": ${JSON.stringify(DOCKER_ARGS).replaceAll(',', ', ')} }
   }
 }`;
-const DOCKER_CA = 'docker cp coyote:/data/coyote/ca.crt ./coyote-ca.crt';
+// The coding tool keeps the command above in its settings, so it names the
+// container by its name: an ID changes when the container is made again
+// (D89). A one-time copy line can use the ID.
 
-function InDocker({ head }: { head: ComponentChildren }) {
+function InDocker({ head, containerId }: { head: ComponentChildren; containerId: string | null }) {
   return (
     <>
       {head}
       <Notice kind="info" title="CoyoteDB runs in Docker here">
         <p>
-          The coding tool starts the server inside the container (named <code>coyote</code>; <code>docker ps</code> shows yours), so you add it to the tool yourself
-          instead of running <code>coyote agent-setup</code>. Do this on a computer whose container runs CoyoteDB for this database.
+          The coding tool starts the server inside the container, so you add it to the tool yourself instead of running <code>coyote agent-setup</code>. Do this on a
+          computer whose container runs CoyoteDB for this database. The commands below name the container <code>coyote</code>, as CoyoteDB’s Docker commands do. If
+          yours has another name (for example <code>coyote-try-node1-1</code>), put that name in place of <code>coyote</code>:{' '}
+          <code>docker ps</code> shows it.
         </p>
       </Notice>
       <Step n={1} title="Add it to your coding tool">
@@ -172,9 +178,9 @@ function InDocker({ head }: { head: ComponentChildren }) {
           Your app runs outside the container, so it needs its own copy of this database’s certificate (it is not a secret). The coding tool gets it with the
           connection string and can save it in your project. To copy it yourself:
         </p>
-        <Cmd code={DOCKER_CA} />
+        <Cmd code={dockerCopyCa('/data/coyote/ca.crt', containerRef(containerId))} />
         <p class="ink2" style={{ marginTop: '12px', marginBottom: 0 }}>
-          Then set <code>sslrootcert</code> in the connection string to that file.
+          Then set <code>sslrootcert</code> in the connection string to that file. <ContainerNote id={containerId} />
         </p>
       </Step>
       <Step n={4} title="Undo">

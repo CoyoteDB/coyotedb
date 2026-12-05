@@ -99,6 +99,7 @@ func (d *dashServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"/session", d.apiSessionGet)
 	mux.HandleFunc("DELETE "+p+"/session", d.apiSessionDelete)
 	mux.HandleFunc("GET "+p+"/version", d.apiVersion)
+	mux.HandleFunc("GET "+p+"/sign-in-help", d.apiSignInHelp)
 	mux.HandleFunc("GET "+p+"/setup", d.apiSetup)
 	mux.HandleFunc("GET "+p+"/addresses", d.apiAddresses)
 	mux.HandleFunc("GET "+p+"/problem-codes", func(w http.ResponseWriter, r *http.Request) {
@@ -130,6 +131,8 @@ func (d *dashServer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH "+p+"/node", d.apiSetNode)
 	mux.HandleFunc("GET "+p+"/connection", d.apiConnection)
 	mux.HandleFunc("POST "+p+"/connection/reveal", d.apiReveal)
+	mux.HandleFunc("GET "+p+"/update", apiUpdate) // the update line (update_api.go, D90)
+
 	d.backupRoutes(mux, p)  // backup_api.go (D63)
 	d.migrateRoutes(mux, p) // migrate_api.go (D72)
 	for _, route := range []string{"GET /agents", "POST /agents/keys", "DELETE /agents/keys/{id}"} {
@@ -290,6 +293,33 @@ type VersionInfo struct {
 	// ...), absent outside one. Then PostgreSQL is part of the image
 	// and nothing is downloaded (D46, D68).
 	Container string `json:"container,omitempty"`
+	// ContainerID is the 12-character ID of this Docker or Podman
+	// container (netdetect.ContainerID), absent when not known: the panel
+	// puts it in its docker exec and docker cp lines (D89).
+	ContainerID string `json:"container_id,omitempty"`
+}
+
+// SignInHelp is GET /v1/sign-in-help, the one /v1 read that needs no
+// session (D89): the sign-in page shows the command that makes a sign-in
+// link, and in a container that command names the container. Only the
+// container's kind and ID: nothing about the database.
+type SignInHelp struct {
+	Container   string `json:"container,omitempty"`
+	ContainerID string `json:"container_id,omitempty"`
+}
+
+// signInHelp is SignInHelp for this process.
+func signInHelp() SignInHelp {
+	kind := containerKind()
+	h := SignInHelp{Container: kind}
+	if netdetect.Runtime(kind) != "" {
+		h.ContainerID = netdetect.ContainerID()
+	}
+	return h
+}
+
+func (d *dashServer) apiSignInHelp(w http.ResponseWriter, r *http.Request) {
+	control.WriteJSON(w, http.StatusOK, signInHelp())
 }
 
 // dashFeatures: what this build implements of dashboard/API.md (D36).
@@ -321,8 +351,9 @@ func (d *dashServer) apiVersion(w http.ResponseWriter, r *http.Request) {
 	if f := strings.Fields(v); len(f) > 1 { // "0.6.0 (4fcccd2)" style
 		v, commit = f[0], strings.Trim(f[1], "()")
 	}
+	help := signInHelp()
 	control.WriteJSON(w, http.StatusOK, VersionInfo{Product: brand.Product, Version: v, Commit: commit, GoVersion: runtime.Version(),
-		OS: runtime.GOOS, Arch: runtime.GOARCH, PostgresVersion: pg.Version, API: APIVersion, Features: dashFeatures(), Container: containerKind()})
+		OS: runtime.GOOS, Arch: runtime.GOARCH, PostgresVersion: pg.Version, API: APIVersion, Features: dashFeatures(), Container: help.Container, ContainerID: help.ContainerID})
 }
 
 // PlatformView is {os, arch}.
@@ -393,7 +424,7 @@ func (d *dashServer) apiAddresses(w http.ResponseWriter, r *http.Request) {
 		v.Default = &s
 	}
 	if kind, ok := netdetect.Container(); ok {
-		containerAddresses(&v, kind)
+		containerAddresses(&v, kind, containerLinks(kind))
 	}
 	if v.Addresses == nil {
 		v.Addresses = []netdetect.Address{}
@@ -753,6 +784,41 @@ type ConnectionView struct {
 	// strings match `coyote conninfo`.
 	ConnectTimeout int   `json:"connect_timeout"`
 	TCPUserTimeout int64 `json:"tcp_user_timeout"`
+	// Outside is set in a Docker or Podman container (D89): the addresses
+	// an app outside the container uses, as `coyote conninfo` prints them
+	// (OutsideHere).
+	Outside *OutsideView `json:"outside,omitempty"`
+}
+
+// OutsideView is Outside as JSON.
+type OutsideView struct {
+	// Hosts are host:port; empty when no address outside is known here.
+	Hosts []string `json:"hosts"`
+	// Dropped are hosts of Hosts above (ConnectionView.Hosts) that only
+	// containers can use.
+	Dropped []string `json:"dropped,omitempty"`
+	// FromEnv: Hosts come from COYOTE_APP_HOSTS, so their ports are the
+	// published ones.
+	FromEnv bool `json:"from_env"`
+	// Error: COYOTE_APP_HOSTS is set but wrong (Hosts is then empty).
+	Error string `json:"error,omitempty"`
+}
+
+// outsideView is OutsideView for the cluster's hosts, nil outside a
+// Docker or Podman container.
+func outsideView(ctx context.Context, hosts []string) *OutsideView {
+	if netdetect.Runtime(containerKind()) == "" || len(hosts) == 0 {
+		return nil
+	}
+	o, err := OutsideHere(ctx, hosts)
+	v := &OutsideView{Hosts: o.Hosts, Dropped: o.Dropped, FromEnv: o.FromEnv}
+	if err != nil {
+		v.Hosts, v.Error = nil, err.Error()
+	}
+	if v.Hosts == nil {
+		v.Hosts = []string{}
+	}
+	return v
 }
 
 // connTimeouts are AppURL's connect_timeout (s) and tcp_user_timeout (ms).
@@ -808,6 +874,9 @@ func (d *dashServer) connectionView(ctx context.Context) ConnectionView {
 			Host string `json:"host"`
 			Port int    `json:"port"`
 		}{"127.0.0.1", a.clientPort}
+	}
+	if !ci.Pending {
+		v.Outside = outsideView(ctx, ci.Hosts)
 	}
 	return v
 }

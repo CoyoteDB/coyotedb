@@ -4,6 +4,7 @@
 // and fails when they drift apart: keep each shared sentence below as ONE
 // single-line string literal, word for word. Change both files together.
 import type { MigrateCheck, MigrateJob, MigrateLive } from '../api/types';
+import { coyoteCmd } from './docker';
 import { bytes } from './format';
 
 // ---- shared with internal/migrate/words.go ----
@@ -108,6 +109,38 @@ export const PROVIDERS: { id: string; name: string; steps: string[] }[] = [
  * postgresql://user:••••@host:5432/db. Never returns the password, also
  * for key=value strings and odd input. "" when nothing was typed.
  */
+/**
+ * The source's database name, to suggest as the name of a new database
+ * here (URL or key=value form); null when there is none or it is not a
+ * plain name a person can type on a command line.
+ */
+export function sourceDatabase(s: string): string | null {
+  const t = s.trim();
+  let name: string;
+  const uri = /^postgres(?:ql)?:\/\/(.*)$/i.exec(t);
+  if (uri) {
+    const rest = uri[1] ?? '';
+    const q = rest.indexOf('?');
+    const before = q >= 0 ? rest.slice(0, q) : rest;
+    const afterHost = before.slice(before.lastIndexOf('@') + 1);
+    const slash = afterHost.indexOf('/');
+    if (slash < 0) return null;
+    try {
+      name = decodeURIComponent(afterHost.slice(slash + 1));
+    } catch {
+      return null;
+    }
+  } else {
+    name = /(?:^|\s)dbname\s*=\s*(\S+)/i.exec(t)?.[1] ?? '';
+  }
+  return /^[a-z_][a-z0-9_-]{0,62}$/i.test(name) && name !== 'app' ? name : null;
+}
+
+/** The command line way to move a database in next to `app`, under its own name (the panel moves only into `app`). */
+export function moveBesideCommand(source: string, inDocker: boolean, ref?: string | null): string {
+  return coyoteCmd(`migrate --database ${sourceDatabase(source) ?? 'NEWNAME'}`, inDocker, ref, true);
+}
+
 export function maskSource(s: string): string {
   const t = s.trim();
   if (!t) return '';

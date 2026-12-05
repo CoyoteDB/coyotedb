@@ -36,6 +36,11 @@ type BackupView struct {
 	LastError    string     `json:"last_error,omitempty"`
 	LastErrorAt  *time.Time `json:"last_error_at,omitempty"`
 	Problem      string     `json:"problem,omitempty"`
+	// ProblemAt is the time Problem names, and ProblemAtText how Problem
+	// writes it (this computer's clock, UTC in a container): the control
+	// panel shows the browser's time in its place (D89).
+	ProblemAt     *time.Time `json:"problem_at,omitempty"`
+	ProblemAtText string     `json:"problem_at_text,omitempty"`
 }
 
 // BackupDestView says where backups go (no secrets).
@@ -227,13 +232,19 @@ func (a *Agent) backupView() *BackupView {
 }
 
 // backupProblem is the one plain-words line status shows when something
-// needs attention ("" when all is well).
+// needs attention ("" when all is well). When the line names a time, it
+// also sets ProblemAt and ProblemAtText (that time as the line writes it,
+// on this computer's clock) for the control panel (D89).
 func backupProblem(v *BackupView, ps backup.PushState, now time.Time) string {
+	at := func(t time.Time) string {
+		v.ProblemAt, v.ProblemAtText = ptrTime(t.UTC()), t.Local().Format(time.DateTime)
+		return v.ProblemAtText
+	}
 	switch {
 	case v.Gap != nil && !v.Gap.Closed:
-		return fmt.Sprintf("Backups have a gap since %s: changes were not saved because %s. A new full backup is taken as soon as saving works again.", v.Gap.At.Local().Format(time.DateTime), v.Gap.Reason)
+		return fmt.Sprintf("Backups have a gap since %s: changes were not saved because %s. A new full backup is taken as soon as saving works again.", at(v.Gap.At), v.Gap.Reason)
 	case !ps.FailingSince.IsZero() && now.Sub(ps.FailingSince) > 2*time.Minute:
-		return fmt.Sprintf("Saving changes to the backup has failed since %s: %s", ps.FailingSince.Local().Format(time.DateTime), ps.LastError)
+		return fmt.Sprintf("Saving changes to the backup has failed since %s: %s", at(ps.FailingSince), ps.LastError)
 	case v.LastError != "":
 		return "Backups: " + v.LastError
 	case v.Archive.LagMS > int64(10*time.Minute/time.Millisecond):

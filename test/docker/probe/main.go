@@ -49,6 +49,12 @@ const (
 )
 
 func main() {
+	// "probe now" prints this kernel's CLOCK_BOOTTIME instant and exits:
+	// the test's proof instant for a container it killed (probes.killed).
+	if len(os.Args) == 2 && os.Args[1] == "now" {
+		fmt.Println(int64(mono.Now()))
+		return
+	}
 	cs := os.Getenv("COYOTE_PROBE_CONN")
 	if cs == "" {
 		fmt.Fprintln(os.Stderr, "probe: COYOTE_PROBE_CONN is not set")

@@ -18,6 +18,7 @@ import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
 import { LeftPage, LoadingPage, SignInPage, UnreachablePage } from './screens/States';
 import { SwitchOver } from './screens/SwitchOver';
+import { Update } from './screens/Update';
 import { signOut, store } from './state';
 import { DevBar } from './dev';
 
@@ -28,6 +29,7 @@ const NAV: { href: string; label: string; soon?: boolean }[] = [
   { href: '/switch', label: 'Switch over' },
   { href: '/activity', label: 'Activity' },
   { href: '/settings', label: 'Computers & settings' },
+  { href: '/update', label: 'Update CoyoteDB' },
 ];
 const NAV_BACKUPS = { href: '/backups', label: 'Backups' };
 const NAV_MIGRATE = { href: '/move-in', label: 'Move a database in' };
@@ -81,6 +83,8 @@ function Route({ path }: { path: string }) {
       return <MoveIn />;
     case '/agents':
       return <Agents />;
+    case '/update':
+      return <Update />;
     default:
       return (
         <div class="page-head">

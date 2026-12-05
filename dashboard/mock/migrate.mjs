@@ -96,7 +96,7 @@ export function makeMigrate(kind = 'none', o = {}) {
     advanceTo(m.job, 'copy_in', 0.35);
   }
   if (kind === 'live' || kind === 'live-elsewhere' || kind === 'live-replace') m.live = newLive('app', src, 'following');
-  if (kind === 'live-replace') m.targetFull = true;
+  if (kind === 'live-replace' || kind === 'full') m.targetFull = true;
   if (kind === 'look-failed') {
     // The first look at the cluster fails (as when its main node was busy).
     m.live = newLive('app', src, 'following');

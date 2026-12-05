@@ -106,6 +106,75 @@ default; per host in libpq and pgx) and `tcp_user_timeout=10000` (D75).
 It carries no keepalives keys: pgx forwards unknown keys to the server,
 which would refuse them.
 
+**conninfo in a container (D87).** Run in a Docker or Podman container
+(`docker exec NAME coyote conninfo`), the default output is for an app
+outside the container: the same URL with only its hosts and `sslrootcert`
+changed (`agent.WithHostsAndCA`; user, password, database and timeouts
+untouched). Hosts: `COYOTE_APP_HOSTS` (HOST:PORT list) when set, else the
+cluster's hosts minus those whose every address is loopback, link-local,
+a container network (`netdetect.ContainerPrivate`) or Docker Desktop's
+`192.168.65.0/24` (names are resolved inside the container; one that does
+not resolve is kept). `sslrootcert=./coyote-ca.crt`, with the exact
+`docker cp ID:/data/coyote/ca.crt ./coyote-ca.crt` line; ID is this
+container's 12-character ID from `/proc/self/mountinfo` (the engine
+mounts `/etc/hostname` from a folder named after it; the name is not
+visible inside), `CONTAINER` with a note when not found. When no host is
+left (the try-it compose file without `COYOTE_APP_HOSTS`) it says the
+outside address is not known here, prints the cluster's own string as
+the one for the same Docker network, and how to get the other: the exact
+`docker exec -e COYOTE_APP_HOSTS=HOST:PORT,... ID coyote conninfo` line
+(one HOST:PORT per data computer) and the `-e` to add to the `docker run`
+line; it never makes an address up. On a Linux engine this is also what a
+cluster that advertises `host.docker.internal` gets: there it is the
+docker0 bridge's address, which only containers use. `--inside` prints the cluster's own string; `--json`
+and `--admin` are unchanged. Outside a container nothing changes.
+
+**The panel says the same in Docker (D89).** The choice of outside hosts
+is one function, `agent.OutsideHere` (internal/agent/outside.go), used by
+`coyote conninfo` and by `GET /v1/connection`, whose `outside`
+{`hosts`, `dropped`, `from_env`, `error`} is set only in a Docker or
+Podman container. The agent is the container's main process, so it reads
+the same `COYOTE_APP_HOSTS` as a `docker exec`. With outside hosts, the
+Connect page's "all addresses" string is the conninfo string
+(`sslrootcert=./coyote-ca.crt`); with none, the D88 note stays. The
+container's ID (`netdetect.ContainerID`) is in `GET /v1/version`
+`container_id` and in `GET /v1/sign-in-help` {`container`,
+`container_id`}, the one `/v1` read without a session (still behind the
+loopback and Host checks), so the sign-in page shows the one command
+this computer needs. The panel's `docker exec` / `docker cp` lines, the
+container's setup and ready log lines and `coyote status` before setup
+name the container by that ID (`agent.ContainerRef`; `CONTAINER` or the
+panel's `coyote` when unknown). The coding agents' MCP command keeps the
+name `coyote`: a tool stores it, and the ID changes when the container is
+made again. In a container, `coyote status`'s "not responding" next step
+and `node_unreachable`'s fix say `docker start coyote ... or the name
+docker ps -a shows there` (`startAgainText`, `nodeUnreachableFix`)
+instead of `coyote up`. A time the agent writes into a text (status's
+"since 15:04:05 UTC ...", a backup gap or failure) is also sent as
+written next to the time itself (`problems[].since_text` with `since`,
+`health.copies_since_text` with `cluster.standby_eligible_since`,
+`backup.problem_at_text` with `problem_at`); the panel puts the
+browser's time in its place. The panel answers only under its own port
+number (Host check), so `coyote dashboard` in a container says the link
+works only with the port published under the same number.
+
+**Status right after the main computer stops (D87, display only).** The
+leader's controller says `waiting_lease` only once the lease age passes
+the limit, and a newly elected controller counts the lease from its own
+election; before that, a copy's status saw no reason and said "Down ...
+Start X again" while the others were choosing a new main computer.
+`pendingTakeover` (in `extendStatus`, so the CLI and the panel's
+`health.switching`) reports `automatic` / `waiting_lease` when: the main
+computer is another computer that does not answer this one, it answered
+this one within lease limit + 10 s (one status round), there are more than
+two data computers or a witness, `standby_eligible` is true, a majority of
+voters answer this one, and the failover code is "" or `no_quorum`. The
+countdown is given only when the leader's lease age is at least 3 renew
+intervals. The controller, the proxy and Postgres handling are unchanged.
+
+**Times on the command line** are local time with the zone (`15:04 MST`):
+a container without a time zone prints UTC, and says so.
+
 **Main node alive but unreachable (D62).** Renewals travel from the main
 node to the leader, and a follower's command is relayed through any member
 it can dial, so a main node that can dial out but that nobody can dial in
@@ -254,7 +323,10 @@ the node warns under 1 GB free.
 10. **Proxy.** On an epoch change, close every client connection. If the proxy
     cannot reach Raft for longer than the lease, refuse new connections. Each new
     upstream is checked with `pg_is_in_recovery() = false`, cached per epoch. TCP
-    keepalives on both sides.
+    keepalives on both sides. A computer that is starting does not listen on
+    its client port until its view is first trustworthy (D93): a client is
+    refused by the operating system, which libpq and pgx move past to the
+    next host (an accepted-then-closed connection they do not move past).
 11. **Postgres listens on 127.0.0.1 only.** Replication, base backups and rewind
     run through the agent's single mTLS port. One firewall rule per node.
 
@@ -295,7 +367,7 @@ the node warns under 1 GB free.
 | Port | Use | Bind |
 |---|---|---|
 | 5432 | Postgres proxy for clients | all interfaces chosen at setup |
-| 7480 | HTTP API + dashboard | 127.0.0.1 only; `--dashboard-listen` (containers, D52) binds another address but lets only private-address browsers in with a session. The Docker image sets `COYOTE_DASHBOARD_LISTEN=0.0.0.0:7480`, used only in a container on its own network (D68); docs publish it as `-p 127.0.0.1:7480:7480` only |
+| 7480 | HTTP API + dashboard | 127.0.0.1 only; `--dashboard-listen` (containers, D52) binds another address but lets only private-address browsers in with a session. The Docker image sets `COYOTE_DASHBOARD_LISTEN=0.0.0.0:7480`, used only in a container on its own network (D68: every address a container-network one, or, in Docker or Podman, on a veth link whatever its range, D93); docs publish it as `-p 127.0.0.1:7480:7480` only |
 | 7481 | Agent-to-agent (Raft + replication tunnel), mTLS | chosen interfaces |
 | 7432 | The real Postgres | 127.0.0.1 only |
 
@@ -620,6 +692,123 @@ during the roll:
     there is still refused as drift, as before D70 (no write is lost; an
     updated copy whose main node is another kind stops copying it and is
     marked for a fresh copy, as for any drift).
+
+### The update line in Docker (D90)
+
+The steps above, done by the program, one line per computer, the same
+line on every computer:
+
+```
+docker run --rm -u 0 -v /var/run/docker.sock:/var/run/docker.sock coyotedb/coyote:X.Y.Z update
+```
+
+`coyote update` (`cmd/coyote/update.go`, `internal/dockerupdate`) runs
+only inside a container with the Docker socket. It talks to the Docker
+Engine API over the socket with plain `net/http` (no Docker library). `-u
+0` because the socket is `root` (Docker Desktop) or `root:docker`
+(Linux) and the image runs as uid 10001. The helper runs once and is
+removed (`--rm`).
+
+- **Which container.** Its own image is the new one (its own container,
+  found by `netdetect.ContainerID`, `Config.Image`). CoyoteDB containers
+  are those with the image label `org.opencontainers.image.title=CoyoteDB`
+  (every image since 0.1.0) and a `/data` mount; update helpers are left
+  out. One: that one. Several: it lists them and asks for `--name`; it
+  never guesses. A running helper: another update runs, refused.
+- **Refused before anything is touched:** a container Docker Compose runs
+  (the labels `com.docker.compose.*`; remaking it outside Compose would
+  leave the file on the old image), which prints the Compose way for that
+  project, built from its real containers' roles; a container that is not
+  running; `--rm`, a legacy `--link` or a Swarm task (cannot be made
+  again exactly); a downgrade or a version that cannot be compared (only
+  `X.Y.Z[-suffix]`; a suffix sorts before the release); an unhealthy
+  database: a main computer missing or not `primary`, a member not
+  answering, a copy not `standby`, not following live or not in the sync
+  set, a witness not in state `witness` (it first waits up to a minute,
+  saying what for, touching nothing: right after the previous computer's
+  update the others can still be settling). One exception (D92): this
+  computer itself is a copy in state `waiting` because the main
+  computer's recorded PostgreSQL is a newer minor than the one this
+  computer's program runs (read from `coyote version` in its container;
+  its own record only moves forward). That copy waits for exactly this
+  update, so its own line goes on; any other computer's line refuses and
+  names it ("Run this same line on n1 first"). Already on the version: says so,
+  prints where the update goes next, exit 0.
+- **The order (D69), enforced:** copies, then the witness, then the main
+  computer. On the main computer while another computer runs an older
+  version: "update the copies first", nothing touched. Once every other
+  computer runs the new version, it switches the main role to an updated
+  copy itself (`coyote switch --to` in the old container, D41) and waits
+  until that copy is the main computer, then updates this one as a copy.
+  A switch-over that is cancelled (it changed nothing; status still shows
+  this computer as the main computer) is asked for again, 3 times in all,
+  5 s apart.
+  Versions come from `NodeReport.Version` (new in 0.3.3, also shown in
+  `/v1/status`). An agent before 0.3.3 drops the field when it passes the
+  other members' reports on, so a main computer on an older release
+  cannot see versions: there the line asks the person to confirm the
+  others are updated (`--yes`). One computer holding the database (no
+  copy): the database is down while it restarts; it asks to confirm
+  (`--yes`). With a terminal it asks; without one it prints the line with
+  `--yes` and exits 2 (D76).
+- **Made again exactly.** The new container is made from the old one's
+  `docker inspect`: `HostConfig` as it is (minus `ContainerIDFile`), the
+  name, the `Config` minus what came from the old image (its env entries,
+  labels with the image's value, `Cmd`/`Entrypoint`/`User`/`WorkingDir`/
+  `StopSignal`/`Healthcheck`/exposed ports/volumes when equal to the
+  image's), so the new image's defaults apply; the default hostname (the
+  short ID) is dropped; an anonymous `/data` volume becomes a named mount
+  of the same volume; each network with its static IP, aliases (minus the
+  old ID), links and driver options. Env values are never printed.
+  `TestDockerSelfUpdateFidelity` compares the two inspects field by field.
+- **The steps:** rename the old container to `NAME-before-update`, create
+  the new one as NAME, set the old one's restart policy to `no`, stop it
+  (`docker stop` with its own stop timeout, at least 120 s), start the new
+  one, wait until this computer is back (a copy: `standby`, following
+  live, in the sync set; the witness: `witness`; the main computer:
+  `primary`), then remove the old container (`v=0`: never a volume). The
+  data volume is never touched.
+- **What is next** comes from a settled view: right after this computer is
+  back its view of the others can be stale (not answering, no report), so
+  it waits up to a minute for every other computer to report again. A
+  computer's version is known only from a report that reached it; one
+  with no report is never named as next (it may be done). Still silent
+  after the wait: the version it reported earlier in the run places it,
+  else the line says it cannot see that computer's version and that the
+  same line there says so if it is done. The main computer's own check
+  counts an unknown version as not done.
+- **When it fails.** If the new container never started (`State.StartedAt`
+  is still unset: it could not be made, or the image could not start),
+  the new one is removed and the old one gets its name, restart policy
+  and running state back: "nothing ran on the data". Once the new
+  container started, the newer program has run on the data and the old
+  one is never started again (the no-downgrade rule above); the old
+  container stays stopped as `NAME-before-update`, and the line says to
+  look at `docker logs` and to run the line again.
+- **Run the line again** after any stop (helper killed, computer lost
+  power, a step failed): it finds `NAME-before-update` and picks up.
+  Only the old one exists: give its name back, start it if stopped, go
+  on as normal. The new one exists but never started: remove it, give the
+  old one its name and restart policy back, start it, go on. The new one
+  started: if it runs, wait until it is back and remove the old one; if
+  it stopped, make it again with the same settings and the line's image
+  (only an image at or above the version that ran: never back), start it,
+  wait, remove the old one. Both running on the same data: refused, with
+  the `docker stop` that ends it.
+- **Never phones home.** The control panel's Update page (`/v1/update`)
+  shows each computer's version, the order, which are done and the line
+  for the next computer; the person types the new version (no release
+  feed is fetched). The Overview says when the computers run different
+  versions.
+- **Security.** Mounting the socket gives the one-shot helper control of
+  Docker on that computer for the seconds it runs: the same trust as the
+  `docker` command the person types. It is the same image they are about
+  to run as their database. People who do not want this keep the manual
+  steps (`docker/README.md`), which are unchanged.
+- **Not in the controller, the proxy or `internal/pg`**: the line only
+  stops, starts and switches through the existing commands, so every
+  safety rule holds as for the manual steps. Proof: `TestDockerSelfUpdate*`
+  (TESTING.md).
 
 ## Moving a database in (M8, D47)
 

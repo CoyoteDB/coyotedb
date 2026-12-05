@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -553,6 +554,43 @@ type probeLine struct {
 	Kind   string `json:"kind"`
 	Conn   string `json:"conn"`
 	Detail string `json:"detail"`
+}
+
+// killed records that node n is provably down from now on, after the test
+// killed its container: the probe inside died with it, so it can give no
+// such proof itself. It waits until Docker says the container is not
+// running (its PID 1 exited; the kernel kills and reaps every other
+// process of the container's PID namespace before that), then reads the
+// shared kernel's clock in another running container (via, which has the
+// probe) and records a Down probe at that instant. Read after the death,
+// the instant is a safe "stopped by".
+func (p *probes) killed(n, via node) {
+	p.t.Helper()
+	waitFor(p.t, n.name+" not running", time.Minute, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := docker(ctx, "inspect", "--format", "{{.State.Running}}", n.container())
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "false" {
+			return fmt.Errorf("running=%s", strings.TrimSpace(out))
+		}
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "exec", via.container(), "/tmp/coyote-probe", "now")
+	if err != nil {
+		p.t.Fatalf("read the clock in %s: %v", via.name, err)
+	}
+	at, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		p.t.Fatalf("the clock in %s: %q", via.name, out)
+	}
+	p.mu.Lock()
+	p.all = append(p.all, check.Probe{Node: n.name, Start: time.Duration(at), End: time.Duration(at), Kind: check.Down, Detail: "container killed by the test, not running"})
+	p.mu.Unlock()
 }
 
 var probeKinds = map[string]check.Kind{"rw": check.RW, "not-rw": check.NotRW, "down": check.Down, "unknown": check.NoAnswer}

@@ -10,6 +10,7 @@ import (
 
 	"coyotedb.com/coyote/internal/agent"
 	"coyotedb.com/coyote/internal/brand"
+	"coyotedb.com/coyote/internal/netdetect"
 )
 
 // printPlainStatus is the default `coyote status` (audit #2): the verdict
@@ -100,4 +101,7 @@ func problemNext(p agent.Problem, addressEvidence bool) string {
 }
 
 // statusVerdict is the verdict for a status read now.
-func statusVerdict(s agent.DashStatus) agent.Verdict { return agent.StatusVerdict(s, time.Now()) }
+func statusVerdict(s agent.DashStatus) agent.Verdict {
+	kind, _ := netdetect.Container() // in Docker: start the others with docker start (D89)
+	return agent.StatusVerdictIn(s, time.Now(), netdetect.Runtime(kind))
+}

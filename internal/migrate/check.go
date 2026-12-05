@@ -214,6 +214,11 @@ func (e *SourceError) Error() string { return e.Msg }
 func sourceProblem(p connParams, err error) *Problem {
 	where := p.describe()
 	code := sourceCode(err)
+	hint := ""
+	if h := (*hinted)(nil); errors.As(err, &h) {
+		// The hint goes after the sentence, not inside its brackets.
+		hint, err = " "+h.hint, h.err
+	}
 	var msg string
 	switch code {
 	case "source_auth_failed":
@@ -225,7 +230,7 @@ func sourceProblem(p connParams, err error) *Problem {
 	default:
 		msg = fmt.Sprintf("Could not read the old database at %s: %v. Check the connection string, then try again.", where, cleanErr(err))
 	}
-	return &Problem{Code: code, Message: msg}
+	return &Problem{Code: code, Message: msg + hint}
 }
 
 // sourceCode classifies an error from the source.

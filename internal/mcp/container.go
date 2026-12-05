@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"coyotedb.com/coyote/internal/brand"
+	"coyotedb.com/coyote/internal/netdetect"
 )
 
 // Inside a Docker or Podman container (D46, D68) the coding tool runs on
@@ -28,13 +29,7 @@ func ExecCommand(runtime string, extra ...string) string {
 // ContainerRuntime is the command for a container kind netdetect.Container
 // reports, or "" where the coding tool would not start us with
 // `<runtime> exec` (not a container, Kubernetes, LXC, ...).
-func ContainerRuntime(kind string) string {
-	switch kind {
-	case "docker", "podman":
-		return kind
-	}
-	return ""
-}
+func ContainerRuntime(kind string) string { return netdetect.Runtime(kind) }
 
 // cmd is a coyote command as the person types it: `coyote X` on a
 // computer, `docker exec coyote coyote X` for a container.

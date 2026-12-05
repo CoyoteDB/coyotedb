@@ -96,6 +96,10 @@ export const api = {
   session: () => get<T.Session>('/session'),
   signOut: () => request<undefined>('DELETE', '/session'),
   version: () => get<T.VersionInfo>('/version'),
+  /** No session needed (D89): whether this runs in a container, and its ID, for the sign-in page. */
+  signInHelp: () => get<T.SignInHelp>('/sign-in-help'),
+  /** §15a: the update line for Docker. */
+  update: () => get<T.UpdateInfo>('/update'),
 
   // setup
   setup: () => get<T.Setup>('/setup'),

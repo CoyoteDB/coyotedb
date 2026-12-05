@@ -12,7 +12,7 @@ import (
 // localPorts are the listeners bound before the cluster is contacted.
 // Each is handed over (take) to its user; whatever was not taken is closed.
 type localPorts struct {
-	cluster, client, control net.Listener
+	cluster, control net.Listener
 }
 
 func (p *localPorts) take(l *net.Listener) net.Listener {
@@ -22,14 +22,14 @@ func (p *localPorts) take(l *net.Listener) net.Listener {
 }
 
 func (p *localPorts) close() {
-	for _, l := range []net.Listener{p.cluster, p.client, p.control} {
+	for _, l := range []net.Listener{p.cluster, p.control} {
 		if l != nil {
 			l.Close()
 		}
 	}
 }
 
-// reservePorts binds the cluster, client and control ports, so that a port in use stops this command before anything
+// reservePorts binds the cluster and control ports, and checks the client port, so that a port in use stops this command before anything
 // changes in the cluster. The message names the port and the flag.
 func (a *Agent) reservePorts() (*localPorts, error) {
 	p := &localPorts{}
@@ -51,11 +51,20 @@ func (a *Agent) reservePorts() (*localPorts, error) {
 	if a.role != cluster.RoleData {
 		return p, nil
 	}
-	if p.client, err = net.Listen("tcp", a.proxyListen()); err != nil {
+	// The client port is only checked here, then closed again: the proxy
+	// opens it once this computer is back in contact with the others
+	// (proxy.Config.OpenWhenTrusted, D93). Held open meanwhile, a client
+	// would be accepted and then closed, which libpq does not move past
+	// to the next host; closed, it is refused, which libpq does.
+	ln, err := net.Listen("tcp", a.proxyListen())
+	if err != nil {
 		if addrInUse(err) {
 			return fail(&ExitError{Code: 1, Msg: portInUseMessage(a.clientPort, a.ownPorts()...), Cause: err})
 		}
 		return fail(fmt.Errorf("open the client port %s: %w", a.proxyListen(), err))
+	}
+	if err := ln.Close(); err != nil {
+		return fail(fmt.Errorf("close the client port %s after checking it: %w", a.proxyListen(), err))
 	}
 	return p, nil
 }

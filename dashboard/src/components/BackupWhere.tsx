@@ -7,6 +7,8 @@ import { api, errorMessage } from '../api/client';
 import type { BackupDestCheck } from '../api/types';
 import { draftKey, draftRequest, ENCRYPTION_TEXT, OFF_CONSEQUENCE, PROVIDERS, s3FieldProblem, SAME_DISK, type DestDraft, type Provider } from '../lib/backups';
 import { bytes } from '../lib/format';
+import { useStore } from '../lib/store';
+import { store } from '../state';
 import * as I from './icons';
 import { Busy } from './ui';
 
@@ -74,6 +76,7 @@ export function BackupWhere(p: {
 
   const cur = check.current;
   const r = cur?.result;
+  const inDocker = !!useStore(store, (s) => s.version)?.container;
 
   return (
     <fieldset class="bk-where">
@@ -82,20 +85,32 @@ export function BackupWhere(p: {
         <label class="choice">
           <input type="radio" name={`${idp}-where`} checked={draft.choice === 'default'} onChange={() => set({ choice: 'default' })} />
           <span class="c-title">
-            {p.wizard ? 'On, in a folder on this computer' : 'A folder next to the database'}
+            {p.wizard
+              ? inDocker
+                ? 'On, next to the database in its Docker volume'
+                : 'On, in a folder on this computer'
+              : inDocker
+                ? 'A folder next to the database, in its Docker volume'
+                : 'A folder next to the database'}
             {p.wizard && <span class="tag">Recommended</span>}
           </span>
           <div class="c-body">
-            {p.wizard ? 'Every change saved, a full copy every night, kept 7 days.' : 'The simplest place. Each data computer keeps its own full set next to its data.'}
-            {draft.choice === 'default' && <FolderResult check={cur} busy={check.busy} calm={p.wizard} />}
+            {p.wizard ? `Every change saved, a full copy every ${inDocker ? 'day' : 'night'}, kept 7 days.` : 'The simplest place. Each data computer keeps its own full set next to its data.'}
+            {draft.choice === 'default' && <FolderResult check={cur} busy={check.busy} calm={p.wizard} inDocker={inDocker} />}
           </div>
         </label>
 
+        {/* In Docker a folder outside the data volume exists only if the container was started with one (-v): never on the setup page, where the container is the one CoyoteDB's own command made. */}
+        {!(p.wizard && inDocker) && (
         <div class={`bk-opt${draft.choice === 'folder' ? ' open' : ''}`}>
         <label class="choice">
           <input type="radio" name={`${idp}-where`} checked={draft.choice === 'folder'} onChange={() => set({ choice: 'folder' })} />
-          <span class="c-title">Another folder or disk</span>
-          <div class="c-body">A second disk, a USB drive or a network drive, so a broken disk cannot take the backups with it.</div>
+          <span class="c-title">{inDocker ? 'A folder you gave the container' : 'Another folder or disk'}</span>
+          <div class="c-body">
+            {inDocker
+              ? 'Only a folder you added when you started the container (docker run -v), for example on a second disk. Any other folder is inside the container and is lost when the container is removed.'
+              : 'A second disk, a USB drive or a network drive, so a broken disk cannot take the backups with it.'}
+          </div>
         </label>
             {draft.choice === 'folder' && (
               <div class="bk-sub">
@@ -105,7 +120,7 @@ export function BackupWhere(p: {
                     id={`${idp}-folder`}
                     class="input mono"
                     value={draft.folder}
-                    placeholder={placeholderFolder()}
+                    placeholder={inDocker ? '/backups' : placeholderFolder()}
                     autoComplete="off"
                     autoCapitalize="off"
                     spellcheck={false}
@@ -115,9 +130,11 @@ export function BackupWhere(p: {
                   />
                   <div id={`${idp}-folder-msg`} aria-live="polite">
                     {!draft.folder.trim() ? (
-                      <p class="hint">The full path. The same path is used on every data computer; it is created if it does not exist.</p>
+                      <p class="hint">
+                        {inDocker ? 'The full path inside the container. ' : 'The full path. '}The same path is used on every data computer; it is created if it does not exist.
+                      </p>
                     ) : (
-                      <FolderResult check={cur} busy={check.busy} />
+                      <FolderResult check={cur} busy={check.busy} inDocker={inDocker} />
                     )}
                   </div>
                 </div>
@@ -130,6 +147,7 @@ export function BackupWhere(p: {
               </div>
             )}
         </div>
+        )}
 
         <div class={`bk-opt${draft.choice === 's3' ? ' open' : ''}`}>
         <label class="choice">
@@ -170,7 +188,7 @@ function placeholderFolder(): string {
 }
 
 /** The agent's answer about a folder: where, free space, same disk. */
-function FolderResult({ check, busy, calm }: { check: CheckState | null; busy: boolean; calm?: boolean }) {
+function FolderResult({ check, busy, calm, inDocker }: { check: CheckState | null; busy: boolean; calm?: boolean; inDocker?: boolean }) {
   if (busy && !check)
     return (
       <p class="hint bk-line">
@@ -199,7 +217,7 @@ function FolderResult({ check, busy, calm }: { check: CheckState | null; busy: b
         <I.CheckCircle />
         <span>
           <code class="bk-path">{r.folder}</code>
-          {r.free_bytes ? <span class="muted"> · {bytes(r.free_bytes)} free</span> : null}
+          {r.free_bytes ? <span class="muted"> · {bytes(r.free_bytes)} free{inDocker ? ' on Docker’s disk' : ''}</span> : null}
         </span>
       </p>
       {r.same_disk &&

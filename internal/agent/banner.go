@@ -31,6 +31,8 @@ type bannerInput struct {
 	DefaultDir bool
 	Service    bool   // run by the background service
 	Container  string // "docker" and the like, "" when not in one
+	// ContainerID names this container in docker exec lines ("": CONTAINER).
+	ContainerID string
 	// ServiceOK: `service install` accepts DataDir here (not a home
 	// folder on macOS/Linux).
 	ServiceOK bool
@@ -47,7 +49,7 @@ func (a *Agent) readyLines(st cluster.State) []string {
 		in.DefaultDir = true
 	}
 	if kind, ok := netdetect.Container(); ok {
-		in.Container = kind
+		in.Container, in.ContainerID = kind, netdetect.ContainerID()
 	}
 	if !in.Witness {
 		in.Backups = a.backupBanner(st)
@@ -59,8 +61,9 @@ func (a *Agent) readyLines(st cluster.State) []string {
 func readyBanner(in bannerInput) []string {
 	cmd := func(sub string) string {
 		switch {
-		case in.Container == "docker" || in.Container == "podman":
-			return in.Container + " exec CONTAINER " + brand.Command + " " + sub
+		case netdetect.Runtime(in.Container) != "":
+			ref, _ := ContainerRef(in.ContainerID)
+			return in.Container + " exec " + ref + " " + brand.Command + " " + sub
 		case in.DefaultDir || in.Container != "":
 			return brand.Command + " " + sub
 		}

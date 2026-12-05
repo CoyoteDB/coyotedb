@@ -37,13 +37,19 @@ export function makeBackup(kind = 'healthy', o = {}) {
   if (kind === 'healthy' || kind === 'attention' || kind === 's3' || kind === 'off' || kind === 'check-fails') {
     // A full backup every night at 03:00 for the last 7 days.
     const last3 = new Date();
-    last3.setHours(3, 0, 41, 0);
+    if (o.utc) last3.setUTCHours(3, 0, 41, 0);
+    else last3.setHours(3, 0, 41, 0);
     if (last3.getTime() > now) last3.setDate(last3.getDate() - 1);
     for (let d = 6; d >= 0; d--) {
       const fin = last3.getTime() - d * D;
       b.list.unshift({ id: idFor(fin, b.node), kind: 'scheduled', state: 'done', node: b.node, started_at: iso(fin - 4 * 60_000), finished_at: iso(fin), size_bytes: Math.round((1.18 - d * 0.012) * GB), data_bytes: Math.round((3.4 - d * 0.03) * GB) });
     }
-    const next = new Date(last3.getTime() + D);
+    // The next slot, as the agent sends it (backup.Schedule.NextSlot): 03:00
+    // sharp on the agent's clock, which in a container is UTC (o.utc).
+    const next = new Date();
+    if (o.utc) next.setUTCHours(3, 0, 0, 0);
+    else next.setHours(3, 0, 0, 0);
+    if (next.getTime() <= now) next.setTime(next.getTime() + D);
     b.nextAt = next.getTime();
   }
   if (kind === 'first') b.nextAt = now + 8 * 60_000;
@@ -58,7 +64,14 @@ export function makeBackup(kind = 'healthy', o = {}) {
     b.failingSince = now - 47 * 60_000;
     b.lastError = 'cannot write to /mnt/usb/coyote-backups: no such file or directory (the drive is not connected)';
     b.dest = { kind: 'folder', label: '/mnt/usb/coyote-backups', per_node: true, same_disk: false };
-    b.problem = `Saving changes to the backup has failed since ${new Date(b.failingSince).toLocaleString()}: ${b.lastError}`;
+    // As backup_api.go backupProblem: the time on the agent's clock (time.DateTime;
+    // UTC in a container), sent next to the text as problem_at / problem_at_text (D89).
+    const d = new Date(b.failingSince);
+    const pad = (n) => String(n).padStart(2, '0');
+    b.problemAtText = o.utc
+      ? `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
+      : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    b.problem = `Saving changes to the backup has failed since ${b.problemAtText}: ${b.lastError}`;
   }
   if (kind === 'incomplete') {
     Object.assign(b, makeBackup('healthy', o));
@@ -95,6 +108,10 @@ export function statusView(b) {
   if (b.failingSince) v.archive.failing_since = iso(b.failingSince);
   if (b.lastError) v.last_error = b.lastError;
   if (b.problem) v.problem = b.problem;
+  if (b.problem && b.problemAtText && b.failingSince) {
+    v.problem_at = iso(b.failingSince);
+    v.problem_at_text = b.problemAtText;
+  }
   return v;
 }
 

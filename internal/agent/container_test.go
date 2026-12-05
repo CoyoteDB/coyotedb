@@ -22,6 +22,17 @@ func addrs(ss ...string) func() ([]netip.Addr, error) {
 func TestContainerDashboardListen(t *testing.T) {
 	docker := func() (string, bool) { return "docker", true }
 	none := func() (string, bool) { return "", false }
+	podman := func() (string, bool) { return "podman", true }
+	kube := func() (string, bool) { return "kubernetes", true }
+	veth := func(ss ...string) func() netdetect.ContainerLinks {
+		return func() netdetect.ContainerLinks {
+			l := netdetect.ContainerLinks{OwnNetwork: true}
+			for _, s := range ss {
+				l.VethAddrs = append(l.VethAddrs, netip.MustParseAddr(s))
+			}
+			return l
+		}
+	}
 	bridge := addrs("127.0.0.1", "::1", "172.17.0.3", "fe80::42:acff:fe11:3", "fd00:dead::3")
 	cases := []struct {
 		name       string
@@ -29,6 +40,7 @@ func TestContainerDashboardListen(t *testing.T) {
 		ctlPort    int
 		in         func() (string, bool)
 		addrs      func() ([]netip.Addr, error)
+		links      func() netdetect.ContainerLinks
 		want       string
 		noteHas    string
 		wantNoNote bool
@@ -43,10 +55,26 @@ func TestContainerDashboardListen(t *testing.T) {
 		{name: "host network global v6", env: "0.0.0.0:7480", in: docker, addrs: addrs("172.17.0.2", "2001:db8::5"), want: "", noteHas: "2001:db8::5"},
 		{name: "bad value", env: "7480", in: docker, addrs: bridge, want: "", noteHas: "not HOST:PORT"},
 		{name: "addrs fail", env: "0.0.0.0:7480", in: docker, addrs: func() ([]netip.Addr, error) { return nil, errors.New("boom") }, want: "", noteHas: "boom"},
+		// D93: a Docker network on 192.168.x or 10.x, every address on a
+		// veth: the container's own network all the same.
+		{name: "user network 192.168", env: "0.0.0.0:7480", in: docker, addrs: addrs("127.0.0.1", "192.168.250.2"), links: veth("192.168.250.2"), want: "0.0.0.0:7480", wantNoNote: true},
+		{name: "user network 10.x", env: "0.0.0.0:7480", in: docker, addrs: addrs("127.0.0.1", "10.251.0.2"), links: veth("10.251.0.2"), want: "0.0.0.0:7480", wantNoNote: true},
+		{name: "podman user network", env: "0.0.0.0:7480", in: podman, addrs: addrs("10.89.0.2"), links: veth("10.89.0.2"), want: "0.0.0.0:7480", wantNoNote: true},
+		// A real card (or bridge, macvlan) among the interfaces: the
+		// host's network, as before.
+		{name: "host network, veth too", env: "0.0.0.0:7480", in: docker, addrs: addrs("192.168.1.10", "192.168.65.3"), links: func() netdetect.ContainerLinks {
+			return netdetect.ContainerLinks{VethAddrs: []netip.Addr{netip.MustParseAddr("192.168.65.3")}}
+		}, want: "", noteHas: "--network host"},
+		// Kubernetes: a pod's address reaches the whole cluster.
+		{name: "kubernetes veth", env: "0.0.0.0:7480", in: kube, addrs: addrs("10.244.1.5"), links: veth("10.244.1.5"), want: "", noteHas: "10.244.1.5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, note := ContainerDashboardListen(c.env, c.ctlPort, c.in, c.addrs)
+			links := c.links
+			if links == nil {
+				links = func() netdetect.ContainerLinks { return netdetect.ContainerLinks{} }
+			}
+			got, note := ContainerDashboardListen(c.env, c.ctlPort, c.in, c.addrs, links)
 			if got != c.want {
 				t.Errorf("listen = %q, want %q", got, c.want)
 			}
@@ -66,7 +94,7 @@ func TestContainerAddresses(t *testing.T) {
 	}
 	def := "172.17.0.3"
 	v := AddressesView{Report: netdetect.Report{Addresses: []netdetect.Address{mk("172.17.0.3", true)}}, Default: &def}
-	containerAddresses(&v, "docker")
+	containerAddresses(&v, "docker", netdetect.ContainerLinks{})
 	if len(v.Addresses) != 0 || v.Default != nil {
 		t.Fatalf("the container's own address is still offered: %+v default=%v", v.Addresses, v.Default)
 	}
@@ -81,12 +109,33 @@ func TestContainerAddresses(t *testing.T) {
 	// docker0's bridge address goes; the default moves to a kept one.
 	def = "172.17.0.1"
 	v = AddressesView{Report: netdetect.Report{Addresses: []netdetect.Address{mk("172.17.0.1", true), mk("100.64.0.7", true), mk("192.168.1.10", false)}}, Default: &def}
-	containerAddresses(&v, "docker")
+	containerAddresses(&v, "docker", netdetect.ContainerLinks{})
 	if len(v.Addresses) != 2 || v.Default == nil || *v.Default != "100.64.0.7" {
 		t.Fatalf("addresses %+v default %v", v.Addresses, v.Default)
 	}
 	if v.Container.HostAddressNeeded || v.Container.Hidden != 1 {
 		t.Fatalf("container = %+v", v.Container)
+	}
+}
+
+// D93: a user network on 192.168.x: the address sits on a veth, so it is
+// the container's own and never offered or accepted.
+func TestContainerAddressesUserNetwork(t *testing.T) {
+	links := netdetect.ContainerLinks{OwnNetwork: true, VethAddrs: []netip.Addr{netip.MustParseAddr("192.168.250.2")}}
+	def := "192.168.250.2"
+	v := AddressesView{Report: netdetect.Report{Addresses: []netdetect.Address{
+		{Addr: netip.MustParseAddr("192.168.250.2"), Interface: "eth0", Class: "lan", Suggested: true},
+	}}, Default: &def}
+	containerAddresses(&v, "docker", links)
+	if len(v.Addresses) != 0 || v.Default != nil || v.Container == nil || !v.Container.HostAddressNeeded || v.Container.Hidden != 1 {
+		t.Fatalf("addresses %+v default %v container %+v", v.Addresses, v.Default, v.Container)
+	}
+	own := []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("192.168.250.2")}
+	if msg := containerAdvertiseProblem("192.168.250.2:7481", own, links); !strings.Contains(msg, "computer that runs Docker") {
+		t.Fatalf("own veth address accepted: %q", msg)
+	}
+	if msg := containerAdvertiseProblem("192.168.1.10:7481", own, links); msg != "" {
+		t.Fatalf("the host's LAN address refused: %q", msg)
 	}
 }
 
@@ -106,7 +155,7 @@ func TestContainerAdvertiseProblem(t *testing.T) {
 		{"host.docker.internal:7481", false},
 		{"node1:7481", false},
 	} {
-		msg := containerAdvertiseProblem(c.hp, own)
+		msg := containerAdvertiseProblem(c.hp, own, netdetect.ContainerLinks{})
 		if (msg != "") != c.refuse {
 			t.Errorf("%s: refused=%v (%q), want %v", c.hp, msg != "", msg, c.refuse)
 		}

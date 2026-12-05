@@ -21,4 +21,9 @@ export default tseslint.config(
     files: ['mock/**/*.mjs', 'scripts/**/*.mjs', 'public/**/*.js'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', URL: 'readonly', Buffer: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly', TextEncoder: 'readonly', localStorage: 'readonly', document: 'readonly', window: 'readonly', crypto: 'readonly' } },
   },
+  {
+    // Playwright scripts against a real agent (test/docker); page.evaluate bodies run in the page.
+    files: ['tests/real/**/*.mjs'],
+    languageOptions: { globals: { process: 'readonly', console: 'readonly', URL: 'readonly', document: 'readonly', location: 'readonly', history: 'readonly', dispatchEvent: 'readonly', PopStateEvent: 'readonly' } },
+  },
 );

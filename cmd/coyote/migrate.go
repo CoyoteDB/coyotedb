@@ -19,7 +19,9 @@ import (
 
 	"coyotedb.com/coyote/internal/agent"
 	"coyotedb.com/coyote/internal/brand"
+	"coyotedb.com/coyote/internal/mcp"
 	"coyotedb.com/coyote/internal/migrate"
+	"coyotedb.com/coyote/internal/netdetect"
 	"coyotedb.com/coyote/internal/pg"
 )
 
@@ -228,6 +230,16 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, res.URL)
 	fmt.Fprintf(stderr, "\nUser %s, database %s, TLS required. Any of the computers in it works: each one passes the connection to the main computer.\n"+
 		"For an app on another computer, copy %s there and point sslrootcert at it.\n", ci.User, res.Database, ci.CAFile)
+	if kind, ok := netdetect.Container(); ok && mcp.ContainerRuntime(kind) != "" {
+		// D87: this string is the cluster's own; conninfo gives the one
+		// for an app outside the container.
+		db := ""
+		if res.Database != pg.AppDatabase {
+			db = fmt.Sprintf("; in it, change /%s? to /%s?", pg.AppDatabase, res.Database)
+		}
+		fmt.Fprintf(stderr, "In %s: %s conninfo prints the string for an app outside %s, with the line that copies the certificate out%s.\n",
+			containerWord(kind), brand.Command, containerWord(kind), db)
+	}
 	return 0
 }
 

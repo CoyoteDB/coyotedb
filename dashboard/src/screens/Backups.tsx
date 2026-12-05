@@ -24,14 +24,18 @@ import {
   OFF_CONSEQUENCE,
   providerOf,
   SAME_DISK,
+  clockShift,
+  clockText,
+  scheduleAtLocal,
   scheduleSentence,
+  shiftClock,
   stamp,
   whenText,
   type BackupTone,
   type DestDraft,
 } from '../lib/backups';
 import { hasFeature } from '../lib/features';
-import { ago, bytes, duration, parseGoDuration } from '../lib/format';
+import { ago, bytes, duration, localTimeIn, parseGoDuration } from '../lib/format';
 import { useStore } from '../lib/store';
 import { store } from '../state';
 
@@ -194,7 +198,7 @@ function BackupsLive({ data, reload }: { data: BackupsT; reload: (refresh?: bool
           {s.problem && (
             <details class="said" style={{ margin: '-8px 0 16px' }}>
               <summary>What CoyoteDB reported</summary>
-              <p>{s.problem}</p>
+              <p>{localTimeIn(s.problem, s.problem_at_text, s.problem_at, (t) => stamp(t, now))}</p>
               {s.last_error && s.last_error !== s.problem.replace(/^Backups: /, '') && <p>{s.last_error}</p>}
             </details>
           )}
@@ -594,6 +598,7 @@ function WhereDialog({ open, data, onClose, onSaved }: { open: boolean; data: Ba
 function ScheduleCard({ data, reload, now }: { data: BackupsT; reload: (refresh?: boolean) => Promise<void>; now: Date }) {
   const sc = data.schedule;
   const s = data.status;
+  const inDocker = !!useStore(store, (x) => x.version)?.container;
   const [edit, setEdit] = useState(false);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -605,7 +610,7 @@ function ScheduleCard({ data, reload, now }: { data: BackupsT; reload: (refresh?
         {sc.enabled ? `A full copy every ${durWords(sc.every, true)}, kept ${durWords(sc.keep)}` : 'Off'}
       </h2>
       <p class="ink2" style={{ margin: '4px 0 12px' }}>
-        {sc.enabled ? scheduleSentence(sc) : OFF_CONSEQUENCE}
+        {sc.enabled ? scheduleSentence(sc, scheduleAtLocal(sc, s, now), inDocker) : OFF_CONSEQUENCE}
       </p>
       {sc.enabled && s.next_backup_at && !s.running && (
         <p class="muted small" style={{ margin: '0 0 12px' }}>
@@ -628,6 +633,8 @@ function ScheduleCard({ data, reload, now }: { data: BackupsT; reload: (refresh?
       ) : (
         <ScheduleForm
           sc={sc}
+          shift={clockShift(sc, s, now)}
+          inDocker={inDocker}
           onCancel={() => setEdit(false)}
           onSaved={async () => {
             setEdit(false);
@@ -674,7 +681,7 @@ const SAVE_EVERY = [
   { value: '5m', label: '5 minutes' },
 ];
 
-function ScheduleForm({ sc, onCancel, onSaved }: { sc: BackupSchedule; onCancel: () => void; onSaved: () => Promise<void> }) {
+function ScheduleForm({ sc, shift, inDocker, onCancel, onSaved }: { sc: BackupSchedule; shift: number | null; inDocker: boolean; onCancel: () => void; onSaved: () => Promise<void> }) {
   const [every, setEvery] = useState(matchChoice(sc.every, EVERY_CHOICES) || '24h');
   const [at, setAt] = useState(sc.at || '03:00');
   const [keep, setKeep] = useState(matchChoice(sc.keep, KEEP_CHOICES) || `${Math.max(1, days(sc.keep))}d`);
@@ -741,7 +748,14 @@ function ScheduleForm({ sc, onCancel, onSaved }: { sc: BackupSchedule; onCancel:
         </div>
       </div>
       <p class="hint small muted" style={{ margin: 0 }}>
-        The time is this computer’s clock. Keeping longer needs more space; you can go back as far as you keep.
+        {shift === 0
+          ? 'The time is your own time. '
+          : shift != null
+            ? `The time is on the clock of the computer that takes the backup${inDocker ? ' (the container’s clock)' : ''}: ${clockText(at)} there is ${clockText(shiftClock(at, shift))} your time. `
+            : inDocker
+              ? 'The time is on the container’s clock, which can differ from yours. '
+              : 'The time is on the clock of the computer that takes the backup. '}
+        Keeping longer needs more space; you can go back as far as you keep.
       </p>
       {tooShort && (
         <p class="error-text">
@@ -1143,7 +1157,7 @@ function RestoreDialog({ open, data, now, onClose, reload }: { open: boolean; da
                       <I.CheckCircle />
                       <span>
                         {plan.exists ? 'An empty folder' : 'A new folder'}
-                        {plan.free_bytes ? ` · ${bytes(plan.free_bytes)} free` : ''}
+                        {plan.free_bytes ? ` · ${bytes(plan.free_bytes)} free${store.get().version?.container ? ' on Docker’s disk' : ''}` : ''}
                         {plan.need_bytes ? ` · needs about ${bytes(plan.need_bytes)}` : ''}
                       </span>
                     </p>

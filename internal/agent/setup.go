@@ -596,7 +596,21 @@ func (a *Agent) announceSetup(d *dashServer) {
 		a.say("This %s container is not set up yet. Finish setting it up in a browser on the computer that runs it", kind)
 		a.say("(its port %d must be published as -p 127.0.0.1:%d:%d). This link works once, for 2 minutes:", a.ctlPort, a.ctlPort, a.ctlPort)
 		a.say("\n  %s\n", link)
-		a.say("For a new link: docker exec CONTAINER %s dashboard   (CONTAINER is its --name, for example %s)", brand.Command, brand.Command)
+		id := netdetect.ContainerID()
+		_, note := ContainerRef(id)
+		a.say("For a new link: %s   (%s)", containerDashboardCmd(kind, id), note)
+		return
+	}
+	if kind, ok := netdetect.Container(); ok {
+		// A container on the computer's own network (docker run --network
+		// host): the link works on the computer as it is, but there is no
+		// window to keep open and `coyote dashboard` runs inside the
+		// container (seen in docker logs, 2026-12-05).
+		a.say("This %s container is not set up yet. Finish setting it up in a browser on the computer that runs it. This link works once, for 2 minutes:", kind)
+		a.say("\n  %s\n", link)
+		id := netdetect.ContainerID()
+		_, note := ContainerRef(id)
+		a.say("For a new link: %s   (%s)", containerDashboardCmd(kind, id), note)
 		return
 	}
 	opened := a.cfg.OpenLink != nil && a.cfg.OpenLink(link)
@@ -703,6 +717,7 @@ func (a *Agent) newSetupDash(s *sessionStore, reqs chan<- setupRequest) *dashSer
 	mux.HandleFunc("GET "+p+"/session", d.apiSessionGet)
 	mux.HandleFunc("DELETE "+p+"/session", d.apiSessionDelete)
 	mux.HandleFunc("GET "+p+"/version", d.apiVersion)
+	mux.HandleFunc("GET "+p+"/sign-in-help", d.apiSignInHelp)
 	mux.HandleFunc("GET "+p+"/setup", d.apiSetup)
 	mux.HandleFunc("GET "+p+"/addresses", d.apiAddresses)
 	mux.HandleFunc("POST "+p+"/setup/check-invite", d.apiCheckInvite)
@@ -794,9 +809,9 @@ func (d *dashServer) apiSetupStart(w http.ResponseWriter, r *http.Request, op st
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error(), nil)
 			return
 		}
-		if _, ok := netdetect.Container(); ok {
+		if kind, ok := netdetect.Container(); ok {
 			own, _ := localAddrs()
-			if msg := containerAdvertiseProblem(hp, own); msg != "" {
+			if msg := containerAdvertiseProblem(hp, own, containerLinks(kind)); msg != "" {
 				writeErr(w, http.StatusUnprocessableEntity, "container_address", msg, nil)
 				return
 			}

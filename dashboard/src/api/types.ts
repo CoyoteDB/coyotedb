@@ -43,11 +43,35 @@ export interface VersionInfo {
   features?: Partial<Record<FeatureKey, boolean>>;
   /** The kind of container the agent runs in ("docker", ...); absent outside one. PostgreSQL is then part of the image (D68). */
   container?: string;
+  /** This Docker or Podman container's 12-character ID, absent when not known: the panel's docker exec / docker cp lines name it (D89). */
+  container_id?: string;
+}
+
+/** GET /v1/sign-in-help: the one /v1 read without a session (D89), for the sign-in page's command. */
+export interface SignInHelp {
+  container?: string;
+  container_id?: string;
 }
 
 export type FeatureKey =
   | 'setup' | 'invite_probe' | 'invite_role' | 'invite_cancel' | 'rename' | 'forced_promote'
   | 'cluster_name' | 'remote_dashboard' | 'app_password' | 'set_address' | 'backups' | 'migrate' | 'agents';
+
+// ---- update (§15a) ----
+
+/** GET /v1/update: the one line that updates CoyoteDB in Docker, the same on every computer. */
+export interface UpdateInfo {
+  /** The line, with `placeholder` where the new version goes. */
+  line: string;
+  /** The text in `line` to replace with the version (e.g. "VERSION"). */
+  placeholder: string;
+  /** The Docker image the line runs. */
+  image: string;
+  /** Where the releases and their notes are. */
+  release_notes: string;
+  /** The update steps (also for a computer outside Docker). */
+  docs: string;
+}
 
 // ---- setup (§4) ----
 
@@ -237,6 +261,7 @@ export interface MemberView {
   lag_seconds?: number | null;
   eligible?: boolean;
   eligible_reason?: string;
+  /** That member's `coyote` version, from its own report. Absent for a member on a release before 0.3.3, or one that does not answer. */
   agent_version?: string;
 }
 
@@ -280,6 +305,8 @@ export interface Health {
   main_node: string;
   lease: string;
   copies: string;
+  /** The time in `copies` on the agent's clock; the time itself is cluster.standby_eligible_since (D89). */
+  copies_since_text?: string;
   writes_wait: boolean;
   one_copy: boolean;
   one_copy_since?: Time;
@@ -338,6 +365,8 @@ export interface Problem {
   /** Exact CLI fix commands, in order. */
   commands?: string[];
   since?: string;
+  /** The words in summary that give `since` on the agent's clock; the panel shows the browser's time in their place (D89). */
+  since_text?: string;
   address?: ProblemAddress;
   /** Self-contained Markdown for an AI agent, built by the server (no secrets). */
   markdown: string;
@@ -497,6 +526,23 @@ export interface Connection {
    */
   connect_timeout?: number;
   tcp_user_timeout?: number;
+  /**
+   * In a Docker or Podman container (D89): the addresses an app outside the
+   * container uses, picked as `coyote conninfo` picks them (COYOTE_APP_HOSTS
+   * when set, else the hosts above minus the ones only containers use).
+   */
+  outside?: Outside;
+}
+
+export interface Outside {
+  /** host:port; empty when no address outside is known here. */
+  hosts: string[];
+  /** Hosts only containers can use. */
+  dropped?: string[];
+  /** The hosts come from COYOTE_APP_HOSTS, so their ports are the published ones. */
+  from_env: boolean;
+  /** COYOTE_APP_HOSTS is set but wrong. */
+  error?: string;
 }
 
 /** POST /v1/app-password: the application role's new credentials. */
@@ -572,6 +618,9 @@ export interface BackupStatus {
   last_error_at?: Time | null;
   /** One plain sentence when something needs the person. */
   problem?: string;
+  /** The time `problem` names, and how `problem` writes it on the agent's clock (D89). */
+  problem_at?: Time;
+  problem_at_text?: string;
 }
 
 /** Go duration strings ("24h0m0s"). */

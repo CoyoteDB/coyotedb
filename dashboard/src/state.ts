@@ -2,6 +2,7 @@
 // the agent (SSE stream with a polling fallback).
 import { api, ApiError, onConnectionEvent, setCsrf, UnreachableError } from './api/client';
 import type { ActivityEvent, Setup, Status, VersionInfo } from './api/types';
+import { rememberContainer } from './lib/docker';
 import { createStore } from './lib/store';
 
 export type Conn = 'booting' | 'ok' | 'unreachable' | 'unauthenticated' | 'signin_failed';
@@ -83,7 +84,9 @@ export async function boot(): Promise<void> {
     // controls an agent does not serve never flash up.
     const version = api.version().catch(() => null);
     await refreshSetup();
-    store.set({ conn: 'ok', version: await version });
+    const v = await version;
+    if (v) rememberContainer(v.container, v.container_id);
+    store.set({ conn: 'ok', version: v });
     startLive();
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {

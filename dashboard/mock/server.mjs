@@ -13,7 +13,8 @@
 //
 // Mock-only routes (never part of the real API): GET /__mock/scenarios,
 // POST /__mock/scenario {"id"}, GET /__mock/login-link, GET /__mock/codes,
-// POST /__mock/expire-sessions, GET/POST /__mock/features {"real"}.
+// POST /__mock/expire-sessions, GET/POST /__mock/features {"real"},
+// POST /__mock/update {"name", "version"} (a computer runs the update line).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -231,6 +232,9 @@ async function api(req, res, url) {
     sessions.set(sha(sid), s);
     return send(res, 200, sessionBody(s), { 'Set-Cookie': `${COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${IDLE / 1000}` });
   }
+  // The one /v1 read without a session (dash.go apiSignInHelp, D89).
+  if (path === '/sign-in-help' && (method === 'GET' || method === 'HEAD'))
+    return send(res, 200, world.container ? { container: world.container, container_id: W.MOCK_CONTAINER_ID } : {});
   const s = getSession(req);
   if (!s) return fail(res, 401, 'unauthenticated', 'not signed in: run `coyote dashboard` on this computer');
   if (unsafe) {
@@ -250,7 +254,7 @@ async function api(req, res, url) {
 
   switch (route) {
     case 'GET /version':
-      return send(res, 200, { product: 'CoyoteDB', version: '0.6.0-mock', commit: 'mock', go_version: 'go1.27.4', os: w.thisPlatform.os, arch: w.thisPlatform.arch, postgres_version: '18.7.0', api: 1, features: features(), ...(w.container ? { container: w.container } : {}) });
+      return send(res, 200, { product: 'CoyoteDB', version: w.agentVersion, commit: 'mock', go_version: 'go1.27.4', os: w.thisPlatform.os, arch: w.thisPlatform.arch, postgres_version: '18.7.0', api: 1, features: features(), ...(w.container ? { container: w.container, container_id: W.MOCK_CONTAINER_ID } : {}) });
     case 'GET /setup':
       return send(res, 200, W.setupView(w));
     case 'GET /addresses':
@@ -397,6 +401,15 @@ async function api(req, res, url) {
   if (path.startsWith('/agents')) return fail(res, 501, 'not_yet_available', 'Coding agent access arrives in a later version.', { milestone: 'M7' });
 
   switch (route) {
+    case 'GET /update':
+      // §15a: the same line on every computer; the panel puts the version in.
+      return send(res, 200, {
+        line: 'docker run --rm -u 0 -v /var/run/docker.sock:/var/run/docker.sock coyotedb/coyote:VERSION update',
+        placeholder: 'VERSION',
+        image: 'coyotedb/coyote',
+        release_notes: 'https://github.com/CoyoteDB/coyotedb/releases',
+        docs: 'https://coyotedb.com/docs/docker/#updating-to-a-new-version',
+      });
     case 'GET /status':
       return send(res, 200, W.status(w));
     case 'GET /events': {
@@ -506,6 +519,11 @@ async function mockRoute(req, res, url) {
       realFeatures = !!b.real;
       load(scenarioId);
       return send(res, 200, { real: realFeatures, features: features() });
+    }
+    case 'POST /__mock/update': {
+      // What the update line does on one computer: {"name", "version"}.
+      const b = await readBody(req);
+      return send(res, 200, W.updateNode(world, String(b.name ?? ''), String(b.version ?? '')));
     }
     case 'POST /__mock/expire-sessions':
       sessions.clear();

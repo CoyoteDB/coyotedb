@@ -84,6 +84,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdService(args[1:], stdout, stderr)
 	case "switch":
 		return cmdSwitch(args[1:], stdout, stderr)
+	case "update":
+		return cmdUpdate(args[1:], stdout, stderr)
 	case "settings":
 		return cmdSettings(args[1:], stdout, stderr)
 	case "backup":
@@ -277,7 +279,7 @@ func runAgentCmd(cmd string, mode agent.Mode, args []string, stdout, stderr io.W
 		// container on its own network, where the host reaches the port
 		// through -p 127.0.0.1:7480:7480.
 		var l string
-		l, listenNote = agent.ContainerDashboardListen(os.Getenv(agent.DashboardListenEnv), *ctlPort, netdetect.Container, agent.LocalAddrs)
+		l, listenNote = agent.ContainerDashboardListen(os.Getenv(agent.DashboardListenEnv), *ctlPort, netdetect.Container, agent.LocalAddrs, netdetect.Links)
 		*dashListen = l
 	}
 	if *dashListen != "" {
@@ -520,7 +522,7 @@ func printInvite(w io.Writer, r agent.DashInviteResponse, role string, inContain
 	if role == string(cluster.RoleWitness) {
 		what, does = "a witness", "It joins, and starts again by itself after a restart (all but the window-only line)."
 	}
-	fmt.Fprintf(w, "Invite code for %s. It works once, until %s.\n\n", what, r.Expires.Local().Format("15:04 Mon 2 Jan"))
+	fmt.Fprintf(w, "Invite code for %s. It works once, until %s.\n\n", what, r.Expires.Local().Format("15:04 MST Mon 2 Jan"))
 	p := r.Paste
 	if p == nil { // an older agent: the code and the command, as before
 		fmt.Fprintf(w, "%s\n\nOn the new computer run `%s %s` and paste the code when it asks.\n", r.Code, cmd, map[bool]string{true: "witness", false: "join"}[role == string(cluster.RoleWitness)])
@@ -534,20 +536,33 @@ func printInvite(w io.Writer, r agent.DashInviteResponse, role string, inContain
 	docker := func() {
 		fmt.Fprintf(w, "\nLinux with Docker (a server, a small always-on computer, a rented server):\n  %s\n", p.Docker)
 	}
+	desktop := func() {
+		if p.DockerDesktop != "" {
+			fmt.Fprintf(w, "\nDocker Desktop (in the Mac Terminal, or PowerShell on Windows; not cmd):\n  %s\n", p.DockerDesktop)
+		}
+	}
 	if inContainer {
+		// Run from a container: the next computer most likely runs Docker
+		// too, so its two lines come first; the lines that need the coyote
+		// program itself follow under their own heading (a stranger on a
+		// Mac copied the sudo line first, 2026-12-05).
 		docker()
+		desktop()
+		fmt.Fprintf(w, "\nWithout Docker, on a computer that has the %s program itself:\n", cmd)
 	}
 	fmt.Fprintf(w, "\nLinux:\n  %s\n", p.Service)
 	fmt.Fprintf(w, "  (On a Mac or Windows: use the Docker Desktop line, or the window-only line below.)\n")
 	if !inContainer {
 		docker()
-	}
-	if p.DockerDesktop != "" {
-		fmt.Fprintf(w, "\nDocker Desktop (in the Mac Terminal, or PowerShell on Windows; not cmd):\n  %s\n", p.DockerDesktop)
+		desktop()
 	}
 	fmt.Fprintf(w, "\nMac, Windows or Linux, in that window only (Terminal, PowerShell or cmd; no administrator rights needed):\n  %s\n", p.Window)
 	fmt.Fprintf(w, "  It stops when the window closes. On a Mac or Windows, the Docker Desktop line is the way to have it start again by itself.\n")
-	fmt.Fprintf(w, "\nThe code alone, for the setup page (%s setup, Join with an invite code):\n  %s\n", cmd, r.Code)
+	if inContainer {
+		fmt.Fprintf(w, "\nThe code alone, for the setup page (Join with an invite code):\n  %s\n", r.Code)
+	} else {
+		fmt.Fprintf(w, "\nThe code alone, for the setup page (%s setup, Join with an invite code):\n  %s\n", cmd, r.Code)
+	}
 	if role == string(cluster.RoleWitness) {
 		fmt.Fprintf(w, "\nA witness holds no data; it only helps the others agree. Where it can run: %s help witness\n", cmd)
 		return
@@ -555,6 +570,10 @@ func printInvite(w io.Writer, r agent.DashInviteResponse, role string, inContain
 	fmt.Fprintln(w)
 	if r.Platform != nil && r.Platform.OS != "" {
 		fmt.Fprintf(w, "Data computers must all be the same kind; yours run %s. A witness can be any kind.\n", platformWords(*r.Platform))
+	}
+	if inContainer {
+		fmt.Fprintln(w, "For a witness instead: the same command with --witness at the end.")
+		return
 	}
 	fmt.Fprintf(w, "For a witness instead: %s invite --witness\n", cmd)
 }
@@ -619,7 +638,8 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		if *asJSON {
 			return printJSON(stdout, map[string]any{"running": true, "set_up": false})
 		}
-		fmt.Fprintf(stdout, "Waiting for setup: this computer is not set up yet. Finish the setup page (`%s dashboard` prints a sign-in link).\n", brand.Command)
+		kind, _ := netdetect.Container()
+		fmt.Fprint(stdout, waitingForSetupText(kind, netdetect.ContainerID()))
 		return 0
 	}
 	if err != nil {
@@ -965,6 +985,7 @@ func cmdConninfo(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print as JSON")
 	admin := fs.Bool("admin", false, "print the administrator connection string instead: this computer only, straight to PostgreSQL's own port (not for apps)")
 	newPW := fs.Bool("new-password", false, "give the application role a new random password (the old one stops working within seconds; open sessions stay)")
+	inside := fs.Bool("inside", false, "in Docker: the string for an app in the same Docker network (another container, a compose service) instead of one outside Docker")
 	if pos, err := parseArgs(fs, args); err != nil || unexpected(fs, pos) {
 		return 2
 	}
@@ -1008,16 +1029,30 @@ func cmdConninfo(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Not ready yet: %s. Try again in a moment.\n", ci.Note)
 		return 1
 	}
+	_, noData := node.ReadInfo()
+	if !*inside {
+		// D87: in Docker the default is the string for an app outside.
+		if code, done := conninfoInContainer(ctx, stdout, stderr, ci, noData != nil); done {
+			if code == 0 && *newPW {
+				fmt.Fprintln(stderr, "The password was changed: give your apps the new string above.")
+			}
+			return code
+		}
+	}
 	fmt.Fprintln(stdout, ci.URL)
 	fmt.Fprintf(stderr, "\nPut this in your app's settings (for example its .env file). User %s, database %s, TLS required.\n", ci.User, ci.Database)
 	if len(ci.Hosts) > 1 {
 		fmt.Fprintln(stderr, "Any of the computers in it works: each one passes the connection to the main computer, also after a switch-over.")
 	}
-	if _, err := node.ReadInfo(); err != nil {
+	if noData != nil {
 		fmt.Fprintln(stderr, "This computer holds no data (a witness): the string points at the data computers.")
 	}
-	fmt.Fprintf(stderr, "If the main computer stops, a new connection waits for the next one instead of failing; keep connect_timeout and tcp_user_timeout as they are.\n"+
-		"For an app on another computer, copy %s there and point sslrootcert at it.\n", ci.CAFile)
+	fmt.Fprintln(stderr, "If the main computer stops, a new connection waits for the next one instead of failing; keep connect_timeout and tcp_user_timeout as they are.")
+	if *inside {
+		fmt.Fprint(stderr, insideNote(ci.CAFile))
+	} else {
+		fmt.Fprintf(stderr, "For an app on another computer, copy %s there and point sslrootcert at it.\n", ci.CAFile)
+	}
 	if ci.CANote != "" {
 		fmt.Fprintf(stderr, "Note: %s\n", ci.CANote)
 	}

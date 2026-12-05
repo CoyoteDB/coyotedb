@@ -16,7 +16,8 @@ import (
 // The image sets COYOTE_DASHBOARD_LISTEN=0.0.0.0:7480. It is the same as
 // --dashboard-listen (D52), but it is only used where it is needed and
 // safe: inside a container whose own addresses are all on the container's
-// private network (Docker's bridge), so the port is reachable only through
+// private network (Docker's bridge, or any network whose addresses sit on
+// veth links, whatever their range: D93), so the port is reachable only through
 // what the host publishes (-p 127.0.0.1:7480:7480) and from the container
 // network. Anywhere else (not a container, or a container sharing the
 // host's network with --network host) it is ignored and the port stays on
@@ -31,7 +32,7 @@ const DashboardListenEnv = brand.EnvPrefix + "DASHBOARD_LISTEN"
 // turns into: the HOST:PORT to bind, or "" to stay on 127.0.0.1, and a
 // sentence to print when it was set but not used. ctlPort, when given
 // (--control-port), replaces the port in env.
-func ContainerDashboardListen(env string, ctlPort int, inContainer func() (string, bool), addrs func() ([]netip.Addr, error)) (listen, note string) {
+func ContainerDashboardListen(env string, ctlPort int, inContainer func() (string, bool), addrs func() ([]netip.Addr, error), links func() netdetect.ContainerLinks) (listen, note string) {
 	env = strings.TrimSpace(env)
 	if env == "" {
 		return "", ""
@@ -52,8 +53,15 @@ func ContainerDashboardListen(env string, ctlPort int, inContainer func() (strin
 		return "", fmt.Sprintf("%s: could not list this container's addresses (%v); the control panel stays on 127.0.0.1.", DashboardListenEnv, err)
 	}
 	if a, shared := hostAddress(as); shared {
-		return "", fmt.Sprintf("This %s container has the address %s, which is not on a container network (--network host?). "+
-			"The control panel stays on 127.0.0.1:%s, which a browser on this computer reaches directly.", kind, a, port)
+		// The address alone does not tell (D93): a Docker network can use
+		// any range (192.168.x, 10.x). Every addressed interface a veth
+		// means the container has its own network all the same.
+		if netdetect.Runtime(kind) != "" && links().OwnNetwork {
+			return net.JoinHostPort(host, port), ""
+		}
+		return "", fmt.Sprintf("This %s container has the address %s on a network card that is not a container network's "+
+			"(it shares the computer's network with --network host, or has its own address on your network). "+
+			"The control panel stays on 127.0.0.1:%s inside it. With --network host a browser on this computer reaches it directly.", kind, a, port)
 	}
 	return net.JoinHostPort(host, port), ""
 }
@@ -115,11 +123,11 @@ const containerReason = "the container's own network: other computers cannot rea
 // containerAddresses leaves the container's own network addresses out of
 // what the setup page offers (they are listed under skipped), the same
 // rule `up` and `join` use (D51).
-func containerAddresses(v *AddressesView, kind string) {
+func containerAddresses(v *AddressesView, kind string, links netdetect.ContainerLinks) {
 	cv := &ContainerView{Kind: kind}
 	kept := v.Addresses[:0:0]
 	for _, a := range v.Addresses {
-		if a.Addr.Is4() && netdetect.ContainerPrivate(a.Addr) {
+		if containerOwn(a.Addr, links) {
 			cv.Hidden++
 			v.Skipped = append(v.Skipped, netdetect.Skipped{Interface: a.Interface, Addr: a.Addr.String(), Reason: containerReason})
 			continue
@@ -128,7 +136,7 @@ func containerAddresses(v *AddressesView, kind string) {
 	}
 	v.Addresses = kept
 	if v.Default != nil {
-		if d, err := netip.ParseAddr(*v.Default); err == nil && d.Is4() && netdetect.ContainerPrivate(d) {
+		if d, err := netip.ParseAddr(*v.Default); err == nil && containerOwn(d, links) {
 			v.Default = nil
 		}
 	}
@@ -145,6 +153,24 @@ func containerAddresses(v *AddressesView, kind string) {
 	v.Container = cv
 }
 
+// containerOwn: inside a container, a is on the container's own network:
+// a container-network range (D51), or an address on a veth link of a
+// Docker or Podman container (D93). links is empty elsewhere.
+func containerOwn(a netip.Addr, links netdetect.ContainerLinks) bool {
+	a = a.Unmap()
+	return (a.Is4() && netdetect.ContainerPrivate(a)) || links.Veth(a)
+}
+
+// containerLinks is netdetect.Links for a container of kind, empty for a
+// kind other than Docker or Podman: in Kubernetes a pod's veth address is
+// reachable from the other machines of the cluster.
+func containerLinks(kind string) netdetect.ContainerLinks {
+	if netdetect.Runtime(kind) == "" {
+		return netdetect.ContainerLinks{}
+	}
+	return netdetect.Links()
+}
+
 func anySuggested(as []netdetect.Address) bool {
 	for _, a := range as {
 		if a.Suggested {
@@ -158,7 +184,7 @@ func anySuggested(as []netdetect.Address) bool {
 // address only this container has (loopback, or its own container-network
 // address): other computers could never reach it. A host name, or another
 // machine's address, is the person's choice. "" when it is fine.
-func containerAdvertiseProblem(hostport string, own []netip.Addr) string {
+func containerAdvertiseProblem(hostport string, own []netip.Addr, links netdetect.ContainerLinks) string {
 	h := hostport
 	if hh, _, err := net.SplitHostPort(hostport); err == nil {
 		h = hh
@@ -173,7 +199,7 @@ func containerAdvertiseProblem(hostport string, own []netip.Addr) string {
 		return fmt.Sprintf("%s only reaches this container itself, so other computers cannot use it. %s", a, tail)
 	}
 	for _, o := range own {
-		if o.Unmap() == a && netdetect.ContainerPrivate(a) {
+		if o.Unmap() == a && containerOwn(a, links) {
 			return fmt.Sprintf("%s is this container's address on Docker's private network: other computers cannot reach it. %s", a, tail)
 		}
 	}

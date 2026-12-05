@@ -62,6 +62,17 @@ export function clock(t: string | Date, now: Date = new Date()): string {
   return `${date} at ${hm}`;
 }
 
+/**
+ * A text the agent wrote with a time in it, on its own clock (UTC in a
+ * container): the API sends that time next to the text, as written (`as`)
+ * and as a time (`at`). This puts the browser's time in its place (D89);
+ * the text is unchanged when either is missing or the words are not in it.
+ */
+export function localTimeIn(text: string, as: string | undefined | null, at: string | undefined | null, fmt: (t: string) => string): string {
+  if (!as || !at || !text.includes(as) || !Number.isFinite(new Date(at).getTime())) return text;
+  return text.replace(as, fmt(at));
+}
+
 /** "in 52 minutes" / "in 3 days" for an expiry. */
 export function until(t: string | Date, now: Date = new Date()): string {
   const d = typeof t === 'string' ? new Date(t) : t;

@@ -59,12 +59,14 @@ func whereNote(s *agent.BackupView) string {
 	return strings.Join(parts, " · ")
 }
 
-// whenText: "at 14:05 today", "tomorrow at 03:00", "on Mon 17 Nov at 03:00"
-// (used after a verb: "is taken at 14:05 today").
+// whenText: "at 14:05 CET today", "tomorrow at 03:00 CET", "on Mon 17 Nov
+// at 03:00 CET" (used after a verb: "is taken at 14:05 CET today"). Times
+// are this computer's local time with its zone: in a container without a
+// time zone that is UTC, which the zone makes plain.
 func whenText(t, now time.Time) string {
 	t, now = t.Local(), now.Local()
 	day := func(x time.Time) time.Time { y, m, d := x.Date(); return time.Date(y, m, d, 0, 0, 0, 0, time.Local) }
-	hm := t.Format("15:04")
+	hm := t.Format("15:04 MST")
 	switch int(day(t).Sub(day(now)).Hours() / 24) {
 	case 0:
 		return "at " + hm + " today"
@@ -76,11 +78,12 @@ func whenText(t, now time.Time) string {
 	return "on " + t.Format("Mon 2 Jan") + " at " + hm
 }
 
-// stamp: "today 14:05", "yesterday 03:00", "Mon 17 Nov 03:00" (a table cell).
+// stamp: "today 14:05 CET", "yesterday 03:00 CET", "Mon 17 Nov 03:00 CET"
+// (a table cell; local time with its zone, as whenText).
 func stamp(t, now time.Time) string {
 	t, now = t.Local(), now.Local()
 	day := func(x time.Time) time.Time { y, m, d := x.Date(); return time.Date(y, m, d, 0, 0, 0, 0, time.Local) }
-	hm := t.Format("15:04")
+	hm := t.Format("15:04 MST")
 	switch int(day(t).Sub(day(now)).Hours() / 24) {
 	case 0:
 		return "today " + hm
@@ -89,7 +92,7 @@ func stamp(t, now time.Time) string {
 	case -1:
 		return "yesterday " + hm
 	}
-	return t.Format("Mon 2 Jan 15:04")
+	return t.Format("Mon 2 Jan 15:04 MST")
 }
 
 // rows prints aligned "  Label   value" lines; an empty label continues
@@ -131,7 +134,7 @@ func backupDetails(s *agent.BackupView, sched *agent.BackupScheduleView, now tim
 	}
 	switch {
 	case s.Running != nil:
-		kv = append(kv, [2]string{"Now", "a full backup is running on " + s.Running.Node + " (since " + s.Running.StartedAt.Local().Format("15:04") + ")"})
+		kv = append(kv, [2]string{"Now", "a full backup is running on " + s.Running.Node + " (since " + s.Running.StartedAt.Local().Format("15:04 MST") + ")"})
 	case s.Waiting != "":
 		kv = append(kv, [2]string{"Now", "a full backup waits to start: " + s.Waiting})
 	case s.NextAt != nil:

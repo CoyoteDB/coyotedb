@@ -164,6 +164,10 @@ func TestReadyBanner(t *testing.T) {
 	if !strings.Contains(text, "docker exec CONTAINER coyote conninfo") || !strings.Contains(text, "--restart unless-stopped") {
 		t.Errorf("docker:\n%s", text)
 	}
+	dock.ContainerID = "3f2a1b9c8d7e" // D89: the ID when it is known
+	if text = strings.Join(readyBanner(dock), "\n"); !strings.Contains(text, "docker exec 3f2a1b9c8d7e coyote dashboard") || strings.Contains(text, "CONTAINER") {
+		t.Errorf("docker with its ID:\n%s", text)
+	}
 
 	copyOf := bannerInput{Name: "node-b", MainOf: "node-a", DataDir: "/srv/coyote", DefaultDir: true, ServiceOK: true}
 	text = strings.Join(readyBanner(copyOf), "\n")

@@ -16,14 +16,14 @@ Linux (Intel/AMD) with Docker, Windows with Docker Desktop, and Apple
 silicon Macs with Docker Desktop:
 
 ```bash
-docker pull coyotedb/coyote:0.3.2
+docker pull coyotedb/coyote:0.3.3
 ```
 
-Tags: `0.3.2` is the newest release (use the same version on every
+Tags: `0.3.3` is the newest release (use the same version on every
 computer), `latest` the newest release, `edge` the main branch (not a
 release), and `sha-<commit>` one fixed build.
 
-All commands below use `coyotedb/coyote:0.3.2`. To build the image yourself
+All commands below use `coyotedb/coyote:0.3.3`. To build the image yourself
 instead, see "Build the image yourself" near the end.
 
 ## 2. Easiest: the setup page
@@ -35,7 +35,7 @@ no invite code on the command line: you give those on the page.
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 127.0.0.1:7480:7480 -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 setup
+  coyotedb/coyote:0.3.3 setup
 ```
 
 Then get the sign-in link and open it in a browser **on this computer**:
@@ -107,7 +107,7 @@ computers can reach (its LAN address, or its Tailscale address
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 up --name node1 --advertise 192.168.1.10:7481
+  coyotedb/coyote:0.3.3 up --name node1 --advertise 192.168.1.10:7481
 ```
 
 Then get an invite code for the next computer (it works once, for one
@@ -124,7 +124,7 @@ docker exec coyote coyote invite
 "Linux with Docker". Paste it there as it is:
 
 ```bash
-docker run -d --name coyote-witness --restart unless-stopped --stop-timeout 120 --network host -v coyote-witness:/data coyotedb/coyote:0.3.2 setup; echo coyote-XXXX... | docker exec -i coyote-witness coyote witness
+docker run -d --name coyote-witness --restart unless-stopped --stop-timeout 120 --network host -v coyote-witness:/data coyotedb/coyote:0.3.3 setup; echo coyote-XXXX... | docker exec -i coyote-witness coyote witness
 ```
 
 It starts the container, hands it the code through a pipe (the code is not
@@ -138,7 +138,7 @@ computer's own network: use the "Docker Desktop" line instead, also printed by `
 in the Mac Terminal, or in PowerShell on Windows (not cmd):
 
 ```bash
-docker run -d --name coyote-witness --hostname "$(hostname)" --restart unless-stopped --stop-timeout 120 -p 7481:7481 -v coyote-witness:/data coyotedb/coyote:0.3.2 setup; echo coyote-XXXX... | docker exec -i coyote-witness coyote witness
+docker run -d --name coyote-witness --hostname "$(hostname)" --restart unless-stopped --stop-timeout 120 -p 7481:7481 -v coyote-witness:/data coyotedb/coyote:0.3.3 setup; echo coyote-XXXX... | docker exec -i coyote-witness coyote witness
 ```
 
 It publishes port 7481 with the same number on both sides. Inside the
@@ -167,7 +167,7 @@ docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
   -e COYOTE_INVITE=coyote-XXXX... \
-  coyotedb/coyote:0.3.2 join --name node2 --advertise 192.168.1.11:7481
+  coyotedb/coyote:0.3.3 join --name node2 --advertise 192.168.1.11:7481
 ```
 
 A **witness** holds no data; it only helps the others agree. With two
@@ -179,7 +179,7 @@ It needs only the cluster port:
 docker run -d --name coyote-witness --restart unless-stopped \
   -p 7481:7481 -v coyote-witness:/data \
   -e COYOTE_INVITE=coyote-XXXX... \
-  coyotedb/coyote:0.3.2 witness --name witness --advertise 192.168.1.12:7481
+  coyotedb/coyote:0.3.3 witness --name witness --advertise 192.168.1.12:7481
 ```
 
 With exactly two computers and no witness, if the main computer dies the
@@ -242,15 +242,86 @@ The release notes (`CHANGELOG.md`) say when a release needs anything more.
 Never go back to an older version on a computer that already ran the newer
 one.
 
+### The one line (from 0.3.3)
+
+On each computer, the same line (`0.3.3` stands for the new version):
+
+```bash
+docker run --rm -u 0 -v /var/run/docker.sock:/var/run/docker.sock coyotedb/coyote:0.3.3 update
+```
+
+Start on any computer. The line says which computer is next; paste it
+there, and so on. It does the steps below by itself:
+
+- It finds this computer's CoyoteDB container. With more than one, it
+  lists them; run it again with `--name CONTAINER`.
+- It checks that every computer answers and every copy follows the main
+  computer, and that the order is right: the copies and the witness
+  first, the main computer last. If something is still settling it waits
+  up to a minute; if not, it says why and changes nothing.
+- On the main computer it first switches over to an updated copy.
+- It makes the container again with every setting it had (ports, volume,
+  networks, restart policy, environment); only the image changes. The
+  old container waits aside as `NAME-before-update` until the new one is
+  back, then it is removed. The data volume is never touched.
+- With only one computer holding the database, the database is down
+  while it restarts; the line asks you to confirm (`--yes`).
+- Already on that version: it says so. An older version than the one
+  running: refused.
+- If the new version cannot start, the old container is put back as it
+  was. If it stopped halfway (power, Ctrl-C), run the same line again: it
+  picks up where it was.
+
+The control panel's **Update CoyoteDB** page shows each computer's
+version and the line for the next one.
+
+Why `-u 0` and the socket: the line runs as a short-lived container of the
+new image that asks Docker to stop, make and start your container. That
+needs the Docker socket, which only root may use. It runs once and is
+removed. If you would rather not give a container the socket, use the
+steps below; they do the same by hand.
+
+**Docker Compose:** the line does not change containers Compose runs (the
+file would still name the old image). Run it anyway and it prints the
+Compose steps for your project: set the new tag in the file (or
+`COYOTE_IMAGE`), then `docker compose up -d --no-deps SERVICE` one
+service at a time in the printed order, with the switch-over before the
+main computer.
+
+**Updating from 0.3.2 or earlier:** an older main computer cannot see
+which version the other computers run, so on it the line asks you to
+confirm with `--yes` that you updated the others first.
+
+**Going back.** There is no undo. Once a computer is back on the new
+version, the line removes its old container, and the line of an older
+version refuses ("Going back to an older version is never done ...
+Nothing was changed"; 0.3.2 and earlier have no line at all). If you
+start a copy on the older version by hand anyway:
+
+- when the new version brought a newer PostgreSQL, that copy does not
+  copy the main computer: it waits, its database stopped, and
+  `coyote status` says to update it;
+- with the same PostgreSQL, it follows the main computer again.
+
+Either way, run the new version's line on it and it is back on the new
+version. In our tests no saved write was lost in either case. Going back
+on the main computer, or on every computer, was not tested: do not.
+
+If you switched over by hand before running the line on the old main
+computer, run the line there as usual: it updates it, also while it
+waits for a newer PostgreSQL.
+
+### By hand
+
 **0. Before you start.** Every computer healthy, and the new image on every
 computer (pulling takes the longest; do it first):
 
 ```bash
 docker exec coyote coyote status          # main computer, copies "following", no "!" lines
-docker pull coyotedb/coyote:0.3.2         # on every computer
+docker pull coyotedb/coyote:0.3.3         # on every computer
 ```
 
-(`0.3.2` stands for the new version's tag throughout.)
+(`0.3.3` stands for the new version's tag throughout.)
 
 **1. Each copy, one at a time.** On a computer that `coyote status` shows
 as a copy (not the main one):
@@ -268,7 +339,7 @@ image tag changes. For the setup page way that is:
 docker run -d --name coyote --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m \
   -p 127.0.0.1:7480:7480 -p 7481:7481 -p 5432:5432 -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 setup
+  coyotedb/coyote:0.3.3 setup
 ```
 
 `join` and `setup` need no invite code here: a volume that already joined
@@ -380,7 +451,7 @@ docker run -d --name coyote-ts --hostname node1 \
   -v coyote-ts:/var/lib/tailscale tailscale/tailscale
 docker run -d --name coyote --network container:coyote-ts --restart unless-stopped \
   --stop-timeout 120 --shm-size 256m -v coyote-data:/data \
-  coyotedb/coyote:0.3.2 up --name node1 --advertise node1:7481
+  coyotedb/coyote:0.3.3 up --name node1 --advertise node1:7481
 ```
 
 (`node1` is then the computer's Tailscale name; no `-p` needed. This
@@ -404,7 +475,7 @@ the repository root:
 docker build -f docker/Dockerfile -t coyotedb/coyote:local .
 ```
 
-Then use `coyotedb/coyote:local` in place of `coyotedb/coyote:0.3.2` in
+Then use `coyotedb/coyote:local` in place of `coyotedb/coyote:0.3.3` in
 every command above. Use the same build on every computer.
 
 It takes a few minutes the first time. PostgreSQL is downloaded during the

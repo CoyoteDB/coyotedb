@@ -108,11 +108,76 @@ export function days(goDur: string): number {
   return Number.isFinite(ms) ? Math.floor(ms / 86_400_000) : 0;
 }
 
-/** "Every change is saved within 1 minute. A full copy is taken every day at 03:00 and kept 7 days." */
-export function scheduleSentence(s: BackupSchedule): string {
+/** Whole days between full copies (a daily or weekly schedule). */
+function wholeDays(s: BackupSchedule): boolean {
+  const ms = parseGoDuration(s.every);
+  return Number.isFinite(ms) && ms > 0 && ms % 86_400_000 === 0;
+}
+
+/**
+ * The schedule's time (`at`) in the browser's own time, as "21:00" (in the
+ * browser's format), or null when it cannot be known.
+ *
+ * `at` is HH:MM on the clock of the computer that takes the backup, and the
+ * API sends no time zone; in Docker that clock is the container's, which
+ * is often not the person's. But once a full backup exists, the agent's
+ * next_backup_at of a whole-day schedule is a scheduled slot: `at` on that
+ * clock, at whole minutes, as a UTC instant (internal/agent/backup_api.go,
+ * backup.Schedule.NextSlot). Before the first one it is the start plus 10
+ * minutes instead, so that case, a time in the past, and anything not on a
+ * whole minute or off by a time-zone step (15 minutes) give null.
+ */
+export function scheduleAtLocal(sc: BackupSchedule, st: Pick<BackupStatus, 'next_backup_at' | 'last_backup'>, now: Date = new Date()): string | null {
+  return slotOf(sc, st, now)?.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) ?? null;
+}
+
+/** Minutes to add to the backing-up computer's clock to get the browser's (0 to 1439), or null when unknown (see scheduleAtLocal). */
+export function clockShift(sc: BackupSchedule, st: Pick<BackupStatus, 'next_backup_at' | 'last_backup'>, now: Date = new Date()): number | null {
+  const t = slotOf(sc, st, now);
+  const at = minutesOf(sc.at);
+  if (!t || at == null) return null;
+  return (((t.getHours() * 60 + t.getMinutes() - at) % 1440) + 1440) % 1440;
+}
+
+/** "03:00" shifted by `shift` minutes, as "HH:MM" (24-hour, like an <input type=time>). */
+export function shiftClock(at: string, shift: number): string {
+  const m = minutesOf(at);
+  if (m == null) return at;
+  const v = (((m + shift) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
+
+/** "03:00" (24-hour, as the API and <input type=time> keep it) in the browser's own format, for example "03:00 AM". */
+export function clockText(at: string): string {
+  const m = minutesOf(at);
+  if (m == null) return at;
+  return new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+function minutesOf(at: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(at);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** next_backup_at when it is a scheduled slot of a whole-day schedule (see scheduleAtLocal). */
+function slotOf(sc: BackupSchedule, st: Pick<BackupStatus, 'next_backup_at' | 'last_backup'>, now: Date): Date | null {
+  const at = minutesOf(sc.at);
+  if (at == null || !wholeDays(sc) || !st.next_backup_at || !st.last_backup) return null;
+  const t = new Date(st.next_backup_at);
+  if (!Number.isFinite(t.getTime()) || t.getTime() <= now.getTime()) return null;
+  if (t.getUTCSeconds() !== 0 || t.getUTCMilliseconds() !== 0) return null;
+  const utcMin = t.getUTCHours() * 60 + t.getUTCMinutes();
+  return (((utcMin - at) % 15) + 15) % 15 === 0 ? t : null;
+}
+
+/**
+ * "Every change is saved within 1 minute. A full copy is taken every day at 03:00 and kept 7 days."
+ * `localAt` (scheduleAtLocal) is the time in the browser's own time; without it the time is said to be the backing-up computer's clock.
+ */
+export function scheduleSentence(s: BackupSchedule, localAt?: string | null, inContainer = false): string {
   const every = durWords(s.every, true);
-  const daily = Number.isFinite(parseGoDuration(s.every)) && parseGoDuration(s.every) % 86_400_000 === 0;
-  return `Every change is saved within ${durWords(s.archive_timeout)}. A full copy is taken every ${every}${daily && s.at ? ` at ${s.at}` : ''} and kept ${durWords(s.keep)}.`;
+  const at = !wholeDays(s) || !s.at ? '' : localAt ? ` at ${localAt}`: ` at ${clockText(s.at)} on ${inContainer ? 'the container’s clock' : 'that computer’s clock'}`;
+  return `Every change is saved within ${durWords(s.archive_timeout)}. A full copy is taken every ${every}${at} and kept ${durWords(s.keep)}.`;
 }
 
 /** Choices offered for "a full copy every …". */

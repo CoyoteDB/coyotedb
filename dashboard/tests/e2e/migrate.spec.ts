@@ -98,6 +98,7 @@ test('one-time move: paste, check, copy once, done, change the app', async ({ pa
   const cs = page.locator('.code pre');
   await expect(cs).toContainText('postgresql://app:');
   await expect(cs).toContainText('target_session_attrs=read-write');
+  await expect(page.getByText('Every address is listed, so your app keeps working when one computer stops.')).toBeVisible();
   await page.getByRole('button', { name: /Show password/ }).click();
   await expect(page.getByRole('button', { name: /Hide password/ })).toBeVisible();
   await expect(cs).not.toContainText('YOUR_PASSWORD');
@@ -370,5 +371,19 @@ test('every state: light/dark, 1440/768/360, axe, no sideways scroll', async ({ 
       () => scenario(page.request, id),
     );
   }
+  expect(problems).toEqual([]);
+});
+
+test('one computer: the last step does not claim several addresses (real Docker run, 2026-12-04)', async ({ page }) => {
+  const problems = watchConsole(page);
+  await scenario(page.request, 'single');
+  await signIn(page, '/move-in');
+  await page.getByLabel('Connection string of the old database').fill(SRC());
+  await page.getByRole('button', { name: 'Check it' }).click();
+  await expect(page.getByRole('heading', { name: 'Ready to move' })).toBeVisible();
+  await page.getByRole('button', { name: 'Start the move' }).click();
+  await expect(page.getByRole('heading', { name: 'Your database is in CoyoteDB' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Your database runs on one computer, so it has one address.')).toBeVisible();
+  await expect(page.getByText(/Every address is listed/)).toHaveCount(0);
   expect(problems).toEqual([]);
 });

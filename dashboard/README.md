@@ -66,8 +66,12 @@ join named `node-a` stops with `duplicate_name`.
 | id | What it shows |
 |---|---|
 | `fresh` | New install, setup wizard (start new or join) |
-| `fresh-docker` | New install inside Docker: the host address is asked for |
-| `docker` | 2 nodes, this one in Docker: Settings and Coding agents show the container forms |
+| `fresh-docker` | New install inside Docker: the agent suggests the container ID as the name (the field starts empty), the host address is asked for, backups stay in the Docker volume |
+| `docker` | 2 nodes, this one in Docker: Settings and Coding agents show the container forms; its clock is UTC, so Backups shows the schedule converted to the browser’s time |
+| `docker-one` | One computer in Docker, database `app` not empty: Connect (one address, `docker cp` for the certificate) and Move a database in (`host.docker.internal`, the command line way) |
+| `docker-try` | The try-it compose file: three computers in Docker named `node1`..`node3`, no `COYOTE_APP_HOSTS`; Connect says those names may work only inside Docker and gives `docker exec 3f9c1a2b7d4e coyote conninfo` |
+| `docker-try-env` | The try-it compose file with `COYOTE_APP_HOSTS` (ports 25432..25434): Connect prints the string `coyote conninfo` prints (`127.0.0.1` hosts, `sslrootcert=./coyote-ca.crt`), no choice per computer (D89) |
+| `docker-utc` | Docker, copy down, backups failing, a one-way address: the agent's texts carry UTC times and the panel shows the browser's time in their place (D89) |
 | `single` | One computer, no copy |
 | `two-healthy` | Main node + copy, in sync |
 | `two-copy-down` | Copy not responding: "running on one copy" |
@@ -84,6 +88,12 @@ join named `node-a` stops with `duplicate_name`.
 | `join-unreachable` | The invite check gets no answer; the join stops with `unreachable` |
 | `join-wrong-cluster` | Another machine answers on the invite's address (`wrong_cluster`) |
 | `unfinished-join` | An earlier join did not finish (state `failed`, `unfinished_join`) |
+| `update-mixed` | Update, in Docker: 3 data computers, opened on `node-b` (0.3.3); `node-a` (main) and `node-c` on an earlier version: `node-c` is next |
+| `update-last` | Update: only the main computer left, on an earlier version: its line gets `--yes` |
+| `update-done` | Update: every computer runs 0.3.3; typing a newer version starts again with the copies |
+| `update-native` | Update as `update-mixed`, not in Docker: the order and versions, no line, a link to the update steps |
+| `update-two-witness` | Update: 2 data computers + a witness; the copy is updated, the witness is next |
+| `update-single` | Update: one computer (0.3.3): the database is down while it restarts |
 | `agent-down` | The agent stops answering (lost-contact and unreachable states) |
 | `backups-first` | Backups just on, no full backup yet (a fresh create starts here too) |
 | `backups-attention` | Saving changes fails (a USB drive that is gone): "needs attention" |
@@ -105,6 +115,13 @@ join named `node-a` stops with `duplicate_name`.
 | `migrate-busy` | Another move holds the cluster's lock (`coyote migrate on node-a`) |
 | `migrate-witness` | The page opened on a witness (`not_data_node`) |
 
+Every Docker scenario reports the container ID `3f9c1a2b7d4e` (`GET /v1/version`
+`container_id` and the session-less `GET /v1/sign-in-help`, D89): the panel's
+`docker exec` and `docker cp` lines use it, and the sign-in page shows the
+Docker command even in a browser that never signed in. The coding agents'
+MCP command keeps the name `coyote` (a tool stores it; the ID changes when
+the container is made again).
+
 Backups in the mock (`mock/backups.mjs`): folder paths starting `/mnt/`,
 `/Volumes/` or `/media/` are another disk, `/readonly…` cannot be written,
 `/full…` is too full; the S3 secret `wrong` and the bucket `missing` are
@@ -125,7 +142,9 @@ password.
 Mock-only routes (`/__mock/*`): `scenarios`, `scenario` (POST `{id}`),
 `login-link`, `codes` (sample valid, expired, garbled and messy invites),
 `expire-sessions`, `features` (GET, or POST `{"real": true|false}` to switch
-real-features mode).
+real-features mode), `update` (POST `{"name", "version"}`: that computer runs
+the update line; the main computer first switches over to a following copy,
+then the computer restarts and comes back on that version).
 
 In the mock, "Change addresses" succeeds for an address on port 7481 of a
 computer that is up, and fails for one in a documentation range
@@ -136,7 +155,7 @@ computer that is up, and fails for one in a documentation range
 ```sh
 npm run typecheck   # tsc --noEmit, strict
 npm run lint        # eslint (typescript-eslint strict + react-hooks)
-npm test            # vitest: health sentences per scenario, invite codec (Go test vector), formatting, snippets, wording, setup failures
+npm test            # vitest: health sentences per scenario, invite codec (Go test vector), formatting, snippets, wording, setup failures, update order
 npm run build       # typecheck, vite build to dist/, gzip size report (fails above 400 KB)
 npm run e2e         # Playwright against the mock serving dist/ (run build first)
 ```
@@ -233,7 +252,7 @@ src/api/            types + typed client (mirror of API.md)
 src/lib/            pure logic: health summary, invite codec, formatting, snippets, wording, problems
 src/components/     UI pieces, node diagram, icons, ProblemBanner (problems with a code, API.md §5.1:
                     plain line, Show details, Copy for your AI agent, Use <new address>)
-src/screens/        wizard, overview, add, connect, switch over, settings, activity, backups, agents, states
+src/screens/        wizard, overview, add, connect, switch over, settings, activity, backups, agents, update, states
 src/styles/         tokens (from the site) + app CSS
 mock/               dependency-free mock agent (node mock/server.mjs); problems.mjs: problem
                     texts for the address-changed and address-one-way scenarios

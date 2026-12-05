@@ -124,18 +124,22 @@ func (a *Agent) proxyListen() string {
 	return net.JoinHostPort(host, strconv.Itoa(a.clientPort))
 }
 
-// startProxy opens the client port. It runs after the tunnel exists and is
-// shut down before Postgres stops (see Run).
-func (a *Agent) startProxy(ctx context.Context, ln net.Listener) error {
+// startProxy starts the client port's proxy. It runs after the tunnel
+// exists and is shut down before Postgres stops (see Run). The port itself
+// opens once this computer has a trustworthy view of the cluster (D93):
+// until then a client is refused and a multi-host client tries the next
+// computer.
+func (a *Agent) startProxy(ctx context.Context) error {
 	r := newClusterRouter(a.cn)
 	go r.run(ctx)
 	p, err := proxy.New(proxy.Config{
-		Listeners:  []net.Listener{ln},
-		Router:     r,
-		Dial:       a.dialPG,
-		Verifier:   healthVerifier{a.cn},
-		Logger:     a.log.With("component", "proxy"),
-		RequireTLS: true,
+		ListenAddrs:     []string{a.proxyListen()},
+		OpenWhenTrusted: true,
+		Router:          r,
+		Dial:            a.dialPG,
+		Verifier:        healthVerifier{a.cn},
+		Logger:          a.log.With("component", "proxy"),
+		RequireTLS:      true,
 	})
 	if err != nil {
 		if addrInUse(err) {

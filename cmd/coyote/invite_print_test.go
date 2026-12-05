@@ -19,7 +19,7 @@ func TestPrintInvite(t *testing.T) {
 	}{
 		{"witness", "witness", false, []string{"Invite code for a witness.", "On the witness computer, paste the line", "Where it can run: coyote help witness"}},
 		{"data", "join", false, []string{"Invite code for a data computer.", "On the new computer, paste the line", "yours run Linux on Intel/AMD 64-bit", "For a witness instead: coyote invite --witness"}},
-		{"data", "join", true, nil},
+		{"data", "join", true, []string{"\nWithout Docker, on a computer that has the coyote program itself:\n", "The code alone, for the setup page (Join with an invite code):", "For a witness instead: the same command with --witness at the end."}},
 	} {
 		p := agent.PasteFor(tc.role, code)
 		r.Paste, r.Platform = &p, &agent.PlatformView{OS: "linux", Arch: "amd64"}
@@ -40,6 +40,14 @@ func TestPrintInvite(t *testing.T) {
 		docker, unix := strings.Index(out, "Linux with Docker"), strings.Index(out, "\nLinux:\n")
 		if (docker < unix) != tc.inContainer {
 			t.Errorf("%s (container %v): Docker line order wrong:\n%s", tc.role, tc.inContainer, out)
+		}
+		// Run from a container, both Docker lines come before the lines
+		// that need the coyote program itself.
+		if desktop := strings.Index(out, "Docker Desktop (in the Mac"); tc.inContainer && desktop > unix {
+			t.Errorf("%s (container): Docker Desktop line after the Linux service line:\n%s", tc.role, out)
+		}
+		if !tc.inContainer && (strings.Contains(out, "Without Docker") || strings.Contains(out, "the same command with --witness")) {
+			t.Errorf("%s (not in a container): container wording:\n%s", tc.role, out)
 		}
 	}
 }

@@ -9,21 +9,39 @@
 // 49152-65535), never hands out the same port twice in one test process,
 // and checks the port is free at that moment. The harnesses also relaunch
 // a node on new ports if an agent still reports a port in use.
+//
+// COYOTE_TEST_PORTS=LOW-HIGH narrows the range (both included), so two
+// test runs on one machine can keep to their own ports.
 package testports
 
 import (
 	"fmt"
 	"math/rand/v2"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 )
 
 const (
-	low  = 20000
-	high = 32000 // below Linux's default ip_local_port_range
+	defaultLow  = 20000
+	defaultHigh = 32000 // below Linux's default ip_local_port_range
 )
+
+// portRange is [low, high): COYOTE_TEST_PORTS if it is a valid LOW-HIGH,
+// else the default.
+func portRange() (low, high int) {
+	if v := os.Getenv("COYOTE_TEST_PORTS"); v != "" {
+		a, b, ok := strings.Cut(v, "-")
+		l, err1 := strconv.Atoi(strings.TrimSpace(a))
+		h, err2 := strconv.Atoi(strings.TrimSpace(b))
+		if ok && err1 == nil && err2 == nil && 0 < l && l <= h && h < 65536 {
+			return l, h + 1
+		}
+	}
+	return defaultLow, defaultHigh
+}
 
 var (
 	mu   sync.Mutex
@@ -34,6 +52,7 @@ var (
 func Free() (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
+	low, high := portRange()
 	for range 2000 {
 		p := low + rand.IntN(high-low)
 		if used[p] {

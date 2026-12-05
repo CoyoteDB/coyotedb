@@ -699,3 +699,21 @@ dialog.modal.wide { width: min(680px, calc(100vw - 32px)); }
 .mi-card h2 { font-size: 1.2rem; margin: 2px 0 4px; }
 .mi-card p { margin: 0; color: var(--ink-2); }
 @media (max-width: 600px) { .mi-card { grid-template-columns: minmax(0, 1fr); } .mi-card .btn { justify-self: start; } }
+
+/* ---------- Update CoyoteDB (§15a) ---------- */
+.up-version-row { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
+.up-version-row .input { width: 100%; max-width: 220px; }
+.up-messages { display: grid; gap: 12px; margin: 12px 0 8px; }
+.up-messages .notice + .notice { margin-top: 0; }
+.up-list { margin-top: 8px; }
+.up-list li { grid-template-columns: 28px minmax(0, 1fr); }
+.up-list li.active { margin: 0 -12px; padding: 14px 12px; background: var(--paper-2); border-radius: var(--radius-sm); box-shadow: inset 3px 0 0 var(--accent); }
+.up-list li.active + li { border-top-color: transparent; }
+.up-list li.active .s-icon { color: var(--accent); }
+.up-list li.pending .s-icon { color: var(--muted); }
+.up-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.up-meta { flex-basis: 100%; color: var(--ink-2); font-size: 0.93rem; }
+.up-next { margin-top: 12px; display: grid; gap: 10px; min-width: 0; }
+.up-next p { margin: 0; }
+.up-say { font-weight: 500; }
+.up-next .code pre { word-break: normal; overflow-wrap: anywhere; } /* break the line at spaces, not inside --yes */

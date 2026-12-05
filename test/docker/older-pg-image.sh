@@ -9,6 +9,10 @@
 #
 # VERSION defaults to the newest earlier pinned release (18.6.0), TAG to
 # coyote-test/coyote:pg<digits of VERSION> (coyote-test/coyote:pg1860).
+# The image's CoyoteDB version is 0.0.0-pg<VERSION> unless
+# COYOTE_PG_IMAGE_VERSION names one (TestDockerSelfUpdatePGMinor uses
+# 0.3.3-pg1860, so the update line sees an older version that reports
+# versions).
 #
 # theseus-rs 18.6.0 for Linux is linked against system libraries that
 # 18.7.0 ships in its own lib folder (docs/TESTING.md), so the image adds
@@ -60,6 +64,6 @@ grep -q "const Version = \"$version\"" "$work/internal/pg/version.go"
 
 cd "$work"
 docker build -f docker/Dockerfile \
-	--build-arg COYOTE_VERSION="0.0.0-pg${version}" --build-arg COYOTE_IMAGE="$tag" \
+	--build-arg COYOTE_VERSION="${COYOTE_PG_IMAGE_VERSION:-0.0.0-pg${version}}" --build-arg COYOTE_IMAGE="$tag" \
 	-t "$tag" .
 echo "built $tag (PostgreSQL $version)"

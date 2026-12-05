@@ -179,11 +179,15 @@ func (si sessionInfo) idleExpiry() time.Time {
 
 // ---- control.SessionValidator ----
 
-// Public: the dashboard's static files (any GET outside /v1/) and the
-// exchange of a sign-in token for a session.
+// Public: the dashboard's static files (any GET outside /v1/), the
+// exchange of a sign-in token for a session, and GET /v1/sign-in-help
+// (the container's kind and ID for the sign-in page's command, D89).
 func (s *sessionStore) Public(r *http.Request) bool {
 	p := r.URL.Path
 	if r.Method == http.MethodPost && p == "/v1/session" {
+		return true
+	}
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && p == "/v1/sign-in-help" {
 		return true
 	}
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && p != "/v1" && !strings.HasPrefix(p, "/v1/")

@@ -8,7 +8,8 @@ import type { Backups } from '../api/types';
 import { BackupWhere, destReady, useDestCheck } from '../components/BackupWhere';
 import * as I from '../components/icons';
 import { Busy, CopyButton, Eyebrow, Notice } from '../components/ui';
-import { draftRequest, KEY_WARNING, OFF_CONSEQUENCE, type DestDraft } from '../lib/backups';
+import { clockText, draftRequest, KEY_WARNING, OFF_CONSEQUENCE, type DestDraft } from '../lib/backups';
+import { store } from '../state';
 
 export function BackupStep(p: { draft: DestDraft; setDraft: (d: DestDraft) => void; onBack: () => void; onNext: () => void }) {
   const check = useDestCheck(p.draft);
@@ -40,7 +41,7 @@ export function BackupStep(p: { draft: DestDraft; setDraft: (d: DestDraft) => vo
             </dd>
             <dt>Full copy</dt>
             <dd>
-              <code>pg_basebackup</code> every 24 hours at 03:00 on this computer’s clock (the first one about 10 minutes after the start), compressed. On cloud storage it is
+              <code>pg_basebackup</code> every 24 hours at {clockText('03:00')} on {store.get().version?.container ? 'the container’s clock' : 'this computer’s clock'} (the first one about 10 minutes after the start), compressed. On cloud storage it is
               taken by a copy, not the main computer.
             </dd>
             <dt>Restore</dt>
@@ -139,7 +140,7 @@ export function BackupApplied({ draft, onBlock }: { draft: DestDraft | null; onB
       {st.state === 'done' && !st.off && (
         <>
           <p class="ink2" style={{ margin: '0 0 4px' }}>
-            On: every change is saved, and a full copy is taken every night and kept 7 days. The first full copy is taken in about 10 minutes.
+            On: every change is saved, and a full copy is taken every {store.get().version?.container ? 'day' : 'night'} and kept 7 days. The first full copy is taken in about 10 minutes.
           </p>
           <p class="bk-where-label">{st.label}</p>
           {st.sameDisk && <p class="muted small" style={{ margin: 0 }}>Same disk as the database. A second disk or cloud storage also protects you from that disk failing.</p>}

@@ -50,13 +50,17 @@ export function addressGone(node, was, now, others, sinceMs = 4 * 60_000) {
 }
 
 /** address_unreachable: it reaches the others, they cannot reach it (one way). */
-export function addressUnreachable(node, addr, others, sinceMs = 90_000) {
+export function addressUnreachable(node, addr, others, sinceMs = 90_000, utc = false) {
   const since = ago(sinceMs);
+  // utc: as an agent in a container writes it (problems.go, "15:04:05 MST"), with since_text (D89).
+  const p2 = (n) => String(n).padStart(2, '0');
+  const clockText = utc ? `${p2(since.getUTCHours())}:${p2(since.getUTCMinutes())}:${p2(since.getUTCSeconds())} UTC` : since.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return finish({
     code: 'address_unreachable',
     severity: 'problem',
     node,
-    summary: `${others.join(' and ')} cannot connect to ${node} at ${host(addr)} since ${since.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. ${node} can still connect to them, so only one direction works.`,
+    ...(utc ? { since_text: clockText } : {}),
+    summary: `${others.join(' and ')} cannot connect to ${node} at ${host(addr)} since ${clockText}. ${node} can still connect to them, so only one direction works.`,
     fix: `Check that ${node} accepts connections on port ${addr.split(':').pop()} (firewall), and that ${host(addr)} is still its address.`,
     details:
       `${node} still has ${host(addr)} and connects out to the others, but nothing can connect in to it. ` +

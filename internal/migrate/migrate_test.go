@@ -211,6 +211,29 @@ func basePlanInput() planInput {
 	return planInput{src: src, tgt: tgt, database: "app", mainName: "node-a", freeBytes: -1}
 }
 
+// The row estimate is left out when a table was never analysed: the sum
+// of the others would be far too low (seen 2026-12-05: "about 12 rows"
+// for a database of 74).
+func TestPlanRowEstimate(t *testing.T) {
+	size := func(in planInput) string {
+		for _, r := range buildPlan(in).summary {
+			if r[0] == "Size" {
+				return r[1]
+			}
+		}
+		t.Fatal("no Size row")
+		return ""
+	}
+	if s := size(basePlanInput()); !strings.Contains(s, "about 1000 rows") {
+		t.Fatalf("every table analysed: %q", s)
+	}
+	in := basePlanInput()
+	in.src.tables = append(in.src.tables, table{Schema: "public", Name: "fresh", Rows: -1})
+	if s := size(in); strings.Contains(s, "rows") || !strings.Contains(s, "2 tables") {
+		t.Fatalf("a table never analysed: %q", s)
+	}
+}
+
 func TestPlanReady(t *testing.T) {
 	p := buildPlan(basePlanInput())
 	if len(p.blockers) != 0 {

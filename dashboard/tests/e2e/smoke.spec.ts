@@ -384,13 +384,19 @@ test('connect: password only after reveal; snippets', async ({ page, request }) 
   await page.getByRole('button', { name: /Show password/ }).click();
   await expect(cs).toContainText('kq3V-mock-password_9zLw');
   await page.getByRole('tab', { name: 'Node.js · pg' }).click();
-  await expect(page.getByText('This driver takes one address')).toBeVisible();
-  // node-postgres cannot parse several hosts: this computer's client port, the timeout in code.
+  // node-postgres cannot parse several hosts: the whole string, each computer in turn, the timeout in code.
   const snippet = page.locator('#snippet .code pre').first();
-  await expect(snippet).toContainText('DATABASE_URL="postgresql://app:kq3V-mock-password_9zLw@100.64.0.41:5432/app?sslmode=verify-full');
+  await expect(snippet).toContainText('DATABASE_URL="postgresql://app:kq3V-mock-password_9zLw@100.64.0.41:5432,100.64.0.42:5432,100.64.0.43:5432/app?sslmode=verify-full');
   await expect(snippet).toContainText('connectionTimeoutMillis: 30000');
-  await expect(page.getByText(/listing all computers is better/)).toBeVisible();
+  await expect(snippet).toContainText('export async function query(text, values)');
+  await expect(page.getByText('This driver takes one address')).toHaveCount(0);
   await axe(page, 'connect node-pg');
+  // Prisma truly takes one host: said in plain words.
+  await page.getByRole('tab', { name: 'Prisma' }).click();
+  await expect(page.getByText('This driver takes one address')).toBeVisible();
+  await expect(page.getByText(/to one computer only\. When another computer stops, the main one included, your app carries on; while that one computer is stopped, your app cannot connect/)).toBeVisible();
+  await expect(snippet).toContainText('DATABASE_URL="postgresql://app:kq3V-mock-password_9zLw@100.64.0.41:5432/app?sslmode=verify-full');
+  await page.getByRole('tab', { name: 'Node.js · pg' }).click();
   await shot(page, 'flow-connect-revealed-1440-light');
   await page.getByRole('button', { name: /Hide password/ }).click();
   await expect(cs).not.toContainText('kq3V-mock-password_9zLw');

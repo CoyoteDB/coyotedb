@@ -66,6 +66,12 @@ func (r *rig) wizardStart(n node, ctlPort int) {
 func (r *rig) linkFromLogs(n node, ctlPort int) string {
 	r.t.Helper()
 	var tok string
+	// The new-link line names this container by its ID (D89).
+	id := strings.TrimSpace(dockerT(r.t, time.Minute, "inspect", "-f", "{{.Id}}", n.container()))
+	if len(id) < 12 {
+		r.t.Fatalf("docker inspect gave the ID %q", id)
+	}
+	newLink := "docker exec " + id[:12] + " coyote dashboard"
 	waitFor(r.t, "a sign-in link in docker logs "+n.name, 2*time.Minute, func() error {
 		out := dockerT(r.t, time.Minute, "logs", n.container())
 		m := linkRE.FindStringSubmatch(out)
@@ -75,8 +81,8 @@ func (r *rig) linkFromLogs(n node, ctlPort int) string {
 		if m[1] != strconv.Itoa(ctlPort) {
 			return fmt.Errorf("link names port %s, want %d", m[1], ctlPort)
 		}
-		if !strings.Contains(out, "docker exec CONTAINER coyote dashboard") {
-			return fmt.Errorf("the logs do not say how to get a new link")
+		if !strings.Contains(out, newLink) {
+			return fmt.Errorf("the logs do not say how to get a new link (%s)", newLink)
 		}
 		tok = m[2]
 		return nil

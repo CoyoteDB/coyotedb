@@ -266,7 +266,7 @@ func connectSource(ctx context.Context, p connParams) (*pgx.Conn, error) {
 	}
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("could not connect to the source (%s): %w", p.describe(), cleanErr(err))
+		return nil, withLoopbackHint(fmt.Errorf("could not connect to the source (%s): %w", p.describe(), cleanErr(err)), p, containerKind())
 	}
 	return c, nil
 }

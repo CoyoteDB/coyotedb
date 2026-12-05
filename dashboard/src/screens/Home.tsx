@@ -5,14 +5,15 @@ import * as I from '../components/icons';
 import { NodeCard } from '../components/NodeCard';
 import { NodeDiagram } from '../components/NodeDiagram';
 import { ProblemList } from '../components/ProblemBanner';
-import { A, LinkButton, useNow } from '../components/ui';
+import { A, LinkButton, Notice, useNow } from '../components/ui';
 import type { BackupStatus } from '../api/types';
 import { backupHeadline, backupIssue, OFF_CONSEQUENCE, stamp, whenText } from '../lib/backups';
 import { hasFeature } from '../lib/features';
-import { ago } from '../lib/format';
+import { ago, clock, localTimeIn } from '../lib/format';
 import { summarize, type HealthSummary, type SetupKind } from '../lib/health';
 import { otherWarnings, problemsOf, problemView } from '../lib/problems';
 import { useStore } from '../lib/store';
+import { versionsDiffer } from '../lib/update';
 import { store } from '../state';
 import { MoveInCard } from './MoveIn';
 
@@ -65,6 +66,16 @@ export function Home() {
         <NodeDiagram summary={summary} />
       </section>
 
+      {versionsDiffer(status) && (
+        <div class="section">
+          <Notice kind="info">
+            <p>
+              Your computers run different versions. <A href="/update">Finish the update →</A>
+            </p>
+          </Notice>
+        </div>
+      )}
+
       {/* The plain headline leads; the coded problems follow it (audit: Down page). */}
       <ProblemList problems={problems} now={now} view={(p) => problemView(p, status)} />
 
@@ -103,7 +114,7 @@ export function Home() {
             <dt>Main computer’s lease</dt>
             <dd>{status.health.lease}</dd>
             <dt>Writes</dt>
-            <dd>{status.health.copies}</dd>
+            <dd>{localTimeIn(status.health.copies, status.health.copies_since_text, status.cluster.standby_eligible_since, (t) => clock(t))}</dd>
             <dt>Mode on one copy</dt>
             <dd>{status.cluster.single_data_node_mode === 'strict' ? 'Wait for the copy' : 'Carry on after a short wait'}</dd>
           </dl>

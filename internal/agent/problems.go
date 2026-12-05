@@ -38,6 +38,10 @@ type Problem struct {
 	// Commands: exact commands that fix it, in order.
 	Commands []string  `json:"commands,omitempty"`
 	Since    time.Time `json:"since,omitzero"`
+	// SinceText: the words in Summary that give Since on this computer's
+	// clock (UTC in a container), so the control panel can show the
+	// browser's time in their place (D89). "" when Summary has no time.
+	SinceText string `json:"since_text,omitempty"`
 	// Address: the facts of an address problem (address_* codes).
 	Address *AddressFacts `json:"address,omitempty"`
 	// Markdown: a self-contained block for an AI agent (no secrets).
@@ -365,7 +369,7 @@ func timeText(t time.Time, now time.Time) string {
 	if t.IsZero() {
 		return "unknown"
 	}
-	return fmt.Sprintf("%s (%s ago)", t.UTC().Format("2006-01-02 15:04:05 UTC"), now.Sub(t).Round(time.Second))
+	return fmt.Sprintf("%s (%s ago)", t.Local().Format("2006-01-02 15:04:05 MST"), now.Sub(t).Round(time.Second))
 }
 
 // addressProblem builds address_gone / address_unreachable for node
@@ -450,15 +454,16 @@ func addressUnreachable(name string, r addrReport, viewer string, self bool, rec
 		contact = (time.Duration(r.LeaderContactMS) * time.Millisecond).Round(time.Second).String() + " ago"
 	}
 	var summary string
+	clock := r.Since.Local().Format("15:04:05 MST")
 	if self {
 		summary = fmt.Sprintf("The other computers cannot connect to %s at %s, although %s can connect to them (one-way), since %s.",
-			name, hostsOf(r.Recorded), name, r.Since.Local().Format("15:04:05"))
+			name, hostsOf(r.Recorded), name, clock)
 	} else {
 		summary = fmt.Sprintf("%s cannot connect to %s at %s, although %s still connects to the others (one-way), since %s.",
-			viewer, name, hostsOf(r.Recorded), name, r.Since.Local().Format("15:04:05"))
+			viewer, name, hostsOf(r.Recorded), name, clock)
 	}
 	p := newProblem(codeAddressUnreachable, name, summary)
-	p.Since = r.Since
+	p.Since, p.SinceText = r.Since, clock
 	p.Address = &AddressFacts{Recorded: slices.Clone(r.Recorded), OneWay: true}
 	if !self {
 		p.Address.UnreachableFrom = []string{viewer}
